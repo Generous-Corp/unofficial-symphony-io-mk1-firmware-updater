@@ -1,0 +1,40 @@
+# Symphony I/O Firmware Updater (unofficial)
+
+A native macOS firmware updater for the Apogee Symphony I/O (mk1). It installs the last firmware Apogee released for this unit (the set shipped with the Symphony I/O 5.4c installer) and runs on Apple silicon without Rosetta.
+
+This project is not made by, endorsed by, or supported by Apogee Electronics. "Apogee" and "Symphony I/O" are trademarks of their owner.
+
+## Read this before using it
+
+**Use it at your own risk. There is no warranty and no promise that it will work on your unit.**
+
+- It has been tested on one Symphony I/O (mk1): firmware 1.6.48, with an 8x8 optical module and an AD16 module. On that unit it updated the AD16 module from version 6 to F, and the unit worked afterwards. Other module types, the main firmware and the main FPGA have only been tested against a simulator built from Apogee's firmware source, not on hardware.
+- **Writing a module is one-way.** The unit cannot send its current firmware back to the Mac, so the version it replaces cannot be saved or restored. Only the versions bundled here can be written.
+- **The unit cannot report a failed write.** The updater learns the result when the unit restarts and reports its versions. A write that is interrupted (power, cable, sleep) can leave a module or the unit unusable.
+- Firmware updates can damage hardware that cannot be repaired or replaced. If your unit works and you have no specific reason to update, do not update.
+- The authors accept no liability for any damage or loss. See LICENSE-NOTES below.
+
+## Why it exists
+
+Apogee's own updater (1.6.48) reports success on current macOS without writing anything: in update mode the unit shows no USB interface to macOS, the updater's check for one fails, and it skips the write silently. This tool sends the same update requests directly to the device, which does not need that interface.
+
+One known reason to update: an AD16 module on version 6 produces noise on its inputs at 192 kHz only. Version F fixes it.
+
+## Requirements
+
+- Apple silicon Mac, current macOS.
+- The Symphony I/O switched on and connected by USB **directly to the Mac** (no hub). This applies even if you normally use ThunderBridge or a PCIe card for audio.
+- It is designed for use alongside the unofficial Maestro software. It stops Maestro's USB helper while it works (one administrator prompt) and starts it again afterwards. It does not remove or change any Apogee software; if Apogee's software is holding the unit it tells you and stops.
+
+## What is here
+
+- `engine/` — the update engine and the `symfw` command-line tool. `symfw --help` lists every step; every run writes a full log of each USB request.
+- `app/` — the window (current versus new versions, Update, live log).
+- `sim/`, `ref/`, `tests/` — a simulated unit, Apogee's own updater code built against it for comparison, and the test suites (`make test`). `ref/` needs a copy of Apogee's source, which is not included.
+- `reports/`, `DISCREPANCIES.md` — how this tool differs from Apogee's updater and why.
+
+The firmware images are Apogee's and are not in the source tree. Release builds bundle them unchanged and check each by SHA-256 before use.
+
+## LICENSE-NOTES
+
+Provided "as is", without warranty of any kind, express or implied, including fitness for a particular purpose. In no event are the authors liable for any claim, damages or other liability arising from its use.
