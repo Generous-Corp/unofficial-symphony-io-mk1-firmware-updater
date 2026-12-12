@@ -28,6 +28,8 @@ If you are a rights holder and have a concern about this tool, write to thegener
 
 This tool has been tested on **one** Symphony I/O (Mk I): firmware 1.6.48, main FPGA 73, an 8x8 optical module and an AD16 module, on macOS 27 on an Apple silicon Mac. On that unit it updated the AD16 module from version 6 to version F.
 
+That one update worked well for us. It does not follow that it will work for you: think long and hard before you use this tool.
+
 Nothing else has been tested on hardware. Updating the main firmware, the main FPGA and every other module type has only been tried against a software simulation. Your unit may behave differently.
 
 ## Risks you accept

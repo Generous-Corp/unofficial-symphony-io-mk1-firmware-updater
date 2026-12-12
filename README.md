@@ -8,6 +8,8 @@ This project is not made by, endorsed by, or supported by Apogee Electronics. "A
 
 **Use it at your own risk. There is no warranty and no promise that it will work on your unit.**
 
+We used it to update one of our own modules and it worked well. Your unit may not behave the same way. Think long and hard before you use it, and use Apogee's own updater from the [Symphony I/O Release 5.4c installer](https://22712264.fs1.hubspotusercontent-na1.net/hubfs/22712264/Software%20Installers/Symphony%20IO/SymphonyIO_Release_5.4c.dmg) instead if you have a Mac that can run it. This tool is a courtesy for owners who do not.
+
 - It has been tested on one Symphony I/O (mk1), on macOS 27.2.1 on an Apple silicon MacBook Pro (M5 Max), in December 2026. That unit has firmware 1.6.48, main FPGA 73, an 8x8 optical module (version 33) and an AD16 module. The updater moved the AD16 module from version 6 to F; the write took about 14 seconds, the unit restarted by itself and reported F, the other versions were unchanged, and the 192 kHz noise on the AD16 inputs was gone. Other module types, the main firmware and the main FPGA have only been tested against a simulator built from Apogee's firmware source, not on hardware.
 - **Writing a module is one-way.** The unit cannot send its current firmware back to the Mac, so the version it replaces cannot be saved or restored. Only the versions bundled here can be written.
 - **The unit cannot report a failed write.** The updater learns the result when the unit restarts and reports its versions. A write that is interrupted (power, cable, sleep) can leave a module or the unit unusable.
