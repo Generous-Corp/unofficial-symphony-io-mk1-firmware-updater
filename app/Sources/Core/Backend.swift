@@ -217,6 +217,18 @@ public enum PreflightResult: Equatable, Sendable {
     case ownSoftwareRunning(maestroApp: Bool, helper: Bool)
     /// The check itself could not be made (the engine could not be started).
     case cannotContinue(UpdateFailure)
+    /// Nothing holds the unit, but this project's Maestro USB helper is installed and not
+    /// running (an earlier run did not start it again, or it was stopped by hand). The user is
+    /// told and offered to start it.
+    case helperNotLoaded
+}
+
+/// Whether the Maestro USB helper is running after the updater asked for it.
+public enum HelperRestore: Equatable, Sendable {
+    /// Running, or not installed, or never stopped.
+    case done
+    /// Installed and not running. The text says what happened, for the user.
+    case notRunning(String)
 }
 
 public enum QuitPermission: Equatable, Sendable {
@@ -241,8 +253,14 @@ public protocol UpdaterBackend: AnyObject {
     /// user declined or it failed.
     func stopOwnSoftware(_ completion: @escaping (Bool) -> Void)
 
-    /// Starts the USB helper again if `stopOwnSoftware` stopped it. Safe to call when it did not.
-    func restoreOwnSoftware(_ completion: @escaping () -> Void)
+    /// Starts the USB helper again if `stopOwnSoftware` stopped it (no prompt: the root watcher
+    /// does it), after any flow that is still talking to the unit, then checks that its job is
+    /// loaded. Also reports a helper that is installed and was found not running. Safe to call
+    /// at any time.
+    func restoreOwnSoftware(_ completion: @escaping (HelperRestore) -> Void)
+
+    /// Starts the USB helper directly, with one administrator prompt, and reports the outcome.
+    func startHelper(_ completion: @escaping (HelperRestore) -> Void)
 
     /// One discovery pass. An empty list means no unit was found this time.
     func findUnits(_ completion: @escaping ([UnitRef]) -> Void)

@@ -92,6 +92,9 @@ public final class UpdaterModel {
     private var fraction = 0.0
     private var progressVisible = false
     private var ownSoftwareStopped = false
+    /// The user chose Continue on `.helperNotLoaded`; later checks do not ask again (the
+    /// helper is still offered at quit).
+    private var helperNotLoadedAcknowledged = false
     private var completedUpdates = 0
     private var detectionTries = 0
     private var generation = 0
@@ -155,6 +158,15 @@ public final class UpdaterModel {
             terminate()
         case .quitRefused:
             publish()
+        case .helperNotRestarted:
+            if first { startHelper(atExit: true) } else { finishExit() }
+        case .helperNotLoaded:
+            if first {
+                startHelper(atExit: false)
+            } else {
+                helperNotLoadedAcknowledged = true
+                beginDetection()
+            }
         }
     }
 
@@ -226,6 +238,40 @@ public final class UpdaterModel {
             case .cannotContinue(let failure):
                 self.statusKey = .none
                 self.alertKind = .cannotContinue(failure)
+                self.publish()
+            case .helperNotLoaded:
+                if self.helperNotLoadedAcknowledged {
+                    self.beginDetection()
+                } else {
+                    self.statusKey = .none
+                    self.alertKind = .helperNotLoaded(lastTry: nil)
+                    self.publish()
+                }
+            }
+        }
+    }
+
+    /// One administrator prompt that starts the helper directly; the outcome is shown.
+    private func startHelper(atExit: Bool) {
+        guard let backend else { return }
+        statusKey = .startingHelper
+        publish()
+        generation += 1
+        let token = generation
+        backend.startHelper { [weak self] result in
+            guard let self, token == self.generation else { return }
+            switch (result, atExit) {
+            case (.done, true):
+                self.finishExit()
+            case (.done, false):
+                self.beginPreflight()
+            case (.notRunning(let why), true):
+                self.statusKey = .none
+                self.alertKind = .helperNotRestarted(why)
+                self.publish()
+            case (.notRunning(let why), false):
+                self.statusKey = .none
+                self.alertKind = .helperNotLoaded(lastTry: why)
                 self.publish()
             }
         }
@@ -393,15 +439,27 @@ public final class UpdaterModel {
         }
         phase = .exit
         alertKind = nil
-        guard let backend, ownSoftwareStopped else {
+        guard let backend else {
             finishExit()
             return
         }
-        statusKey = .restartingHelper
+        // Never quits silently with the helper stopped: the restart is checked, and a helper
+        // that is installed and not running is offered a direct start.
+        if ownSoftwareStopped { statusKey = .restartingHelper }
         publish()
-        backend.restoreOwnSoftware { [weak self] in
-            self?.ownSoftwareStopped = false
-            self?.finishExit()
+        generation += 1
+        let token = generation
+        backend.restoreOwnSoftware { [weak self] result in
+            guard let self, token == self.generation else { return }
+            self.ownSoftwareStopped = false
+            switch result {
+            case .done:
+                self.finishExit()
+            case .notRunning(let why):
+                self.statusKey = .none
+                self.alertKind = .helperNotRestarted(why)
+                self.publish()
+            }
         }
     }
 

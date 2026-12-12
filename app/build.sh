@@ -72,6 +72,8 @@ for file in "$FIRMWARE_OUT"/*(N); do rm -f "$file"; done
   cp "$source_file" "$FIRMWARE_OUT/$name"
 done
 "$WORK_DIR/verify-images" "$FIRMWARE_OUT" >/dev/null || { echo "build.sh: the firmware images failed the check" >&2; exit 1; }
+# The root script that stops and starts Maestro's USB helper (run from the administrator prompt).
+install -m 755 Tools/helper-control.sh "$APP_DIR/Contents/Resources/helper-control.sh"
 
 # 4. The app.
 swiftc -O -module-cache-path "$WORK_DIR/module-cache" -target "$TARGET" -swift-version 5 \

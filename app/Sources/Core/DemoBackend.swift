@@ -80,6 +80,12 @@ public final class DemoBackend: UpdaterBackend {
     public var readFailuresToInject = 0
     /// Tests set this to make the administrator step fail, as when the prompt is declined.
     public var declineOwnSoftwareStop = false
+    /// Tests: the watcher's restart does not bring the helper back.
+    public var helperRestartFails = false
+    /// Tests: the helper is installed but was found not running.
+    public var helperStoppedOutside = false
+    /// Tests: the direct start (administrator prompt) fails too.
+    public var helperStartFails = false
     /// Tests set this to make the final check find a mismatch.
     public var finalCheckMismatch = false
 
@@ -168,6 +174,8 @@ public final class DemoBackend: UpdaterBackend {
                 }
                 if maestroAppRunning { maestroQuitRequested = true }
                 completion(.ownSoftwareRunning(maestroApp: maestroAppRunning, helper: true))
+            } else if helperStoppedOutside {
+                completion(.helperNotLoaded)
             } else {
                 completion(.clear)
             }
@@ -187,14 +195,35 @@ public final class DemoBackend: UpdaterBackend {
         }
     }
 
-    public func restoreOwnSoftware(_ completion: @escaping () -> Void) {
-        guard ownSoftwareLog.contains("simulated: stop USB helper"), !ownSoftwareLog.contains("simulated: start USB helper") else {
-            completion()
+    public func restoreOwnSoftware(_ completion: @escaping (HelperRestore) -> Void) {
+        let stoppedHere = ownSoftwareLog.contains("simulated: stop USB helper") && !ownSoftwareLog.contains("simulated: start USB helper")
+        guard stoppedHere || helperStoppedOutside else {
+            completion(.done)
             return
         }
         wait(Timing.restoreOwnSoftware) { [self] in
-            ownSoftwareLog.append("simulated: start USB helper")
-            completion()
+            if stoppedHere && !helperRestartFails {
+                ownSoftwareLog.append("simulated: start USB helper")
+                completion(.done)
+            } else {
+                ownSoftwareLog.append("simulated: the USB helper is not running")
+                completion(.notRunning(stoppedHere ? Wording.helperNotRestartedDetail : Wording.helperFoundStoppedDetail))
+            }
+        }
+    }
+
+    public func startHelper(_ completion: @escaping (HelperRestore) -> Void) {
+        ownSoftwareLog.append("simulated: administrator prompt")
+        wait(Timing.restoreOwnSoftware) { [self] in
+            if helperStartFails {
+                ownSoftwareLog.append("simulated: direct start failed")
+                completion(.notRunning("Simulated: launchctl bootstrap failed 3 times (5: Input/output error)."))
+            } else {
+                ownSoftwareLog.append("simulated: start USB helper")
+                helperStoppedOutside = false
+                helperRestartFails = false
+                completion(.done)
+            }
         }
     }
 

@@ -62,12 +62,31 @@ final class MockOwnSoftware: OwnSoftwareControl {
         if stopResult == .stopped { current.helperLoaded = false; current.helperRunning = false }
         return stopResult
     }
+    /// The watcher's restart brings the helper back (false: it stays unloaded, as on the first
+    /// hardware run).
+    var restartLoads = true
+    /// The direct start (administrator prompt) brings it back.
+    var startResult: OwnSoftwareStartResult = .ran(output: "helper com.danielraffel.Maestro.volumeproxy is loaded (try 1 of 3)\nresult: loaded")
+    var startLoads = true
     func requestHelperRestart() {
         calls.append("restart helper")
-        current.helperLoaded = true
-        current.helperRunning = true
+        if restartLoads {
+            current.helperLoaded = true
+            current.helperRunning = true
+        }
     }
-    func waitForHelper(running: Bool, timeout: Double) -> Bool { current.helperRunning == running }
+    func startHelper() -> OwnSoftwareStartResult {
+        calls.append("administrator prompt: start helper")
+        if case .ran = startResult, startLoads {
+            current.helperLoaded = true
+            current.helperRunning = true
+        }
+        return startResult
+    }
+    func waitForHelper(running: Bool, timeout: Double) -> Bool {
+        running ? current.helperLoaded : !current.helperRunning
+    }
+    func helperLogTail() -> [String] { ["2026-12-12 13:48:13 [99] watcher: app pid 1 ended; starting the helper"] }
     var prompts: Int { calls.filter { $0.hasPrefix("administrator prompt") }.count }
     var restarts: Int { calls.filter { $0 == "restart helper" }.count }
 }
@@ -409,20 +428,123 @@ test("classification of what can hold the unit") {
     equal(EngineBackend.classify(holders: [], own: OwnSoftwareState()), .clear)
 }
 
-test("the helper script: constant paths, one bootout and one bootstrap, bounded watcher, unsafe paths refused") {
-    guard let script = MaestroHelper.stopScript(pid: 4242, trigger: "/var/folders/ab/T/SymphonyFirmwareUpdater-4242.restart-helper") else {
-        check(false, "script expected")
+test("the helper commands: the bundled script, quoted; unsafe paths refused; its result line") {
+    let script = "/Applications/Symphony IO Firmware Updater.app/Contents/Resources/helper-control.sh"
+    equal(MaestroHelper.stopCommand(script: script, pid: 4242, trigger: "/var/folders/ab/T/SymphonyFirmwareUpdater-4242.restart-helper"),
+          "/bin/sh '\(script)' stop 4242 /var/folders/ab/T/SymphonyFirmwareUpdater-4242.restart-helper")
+    equal(MaestroHelper.startCommand(script: script), "/bin/sh '\(script)' start")
+    equal(MaestroHelper.stopCommand(script: script, pid: 1, trigger: "/tmp/a b"), nil)
+    equal(MaestroHelper.stopCommand(script: script, pid: 1, trigger: "/tmp/x';rm"), nil)
+    equal(MaestroHelper.stopCommand(script: script, pid: 1, trigger: ""), nil)
+    equal(MaestroHelper.stopCommand(script: script, pid: 1, trigger: "relative"), nil)
+    equal(MaestroHelper.startCommand(script: "/Apps/it's.app/x.sh"), nil)
+    equal(MaestroHelper.startCommand(script: "/Apps/a\"b.app/x.sh"), nil)
+    equal(MaestroHelper.startCommand(script: "/Apps/a\\b.app/x.sh"), nil)
+    equal(MaestroHelper.startCommand(script: "relative/x.sh"), nil)
+    equal(MaestroHelper.result(of: "stop: requested\nhelper stopped\nresult: stopped"), "stopped")
+    equal(MaestroHelper.result(of: "nothing"), nil)
+    equal(MaestroHelper.detail(of: "a\nresult: loaded\nb"), "a\nb")
+}
+
+test("the helper does not come back after the update: the user is told and offered a direct start") {
+    let rig = EngineRig(ownerUnit, own: OwnSoftwareState(helperLoaded: true, helperRunning: true, helperInstalled: true))
+    rig.own.restartLoads = false
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.settled })
+    rig.model.requestQuit()
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    check(!rig.model.terminated, "does not quit silently with the helper stopped")
+    guard case .helperNotRestarted(let why)? = rig.view.alert?.kind else {
+        check(false, "helper alert expected, got \(String(describing: rig.view.alert))")
         return
     }
-    equal(script.components(separatedBy: "launchctl bootout system/com.danielraffel.Maestro.volumeproxy").count - 1, 1)
-    equal(script.components(separatedBy: "launchctl bootstrap system /Library/LaunchDaemons/com.danielraffel.Maestro.volumeproxy.plist").count - 1, 1)
-    check(script.contains("kill -0 4242"), "watches this process")
-    check(script.contains("86400"), "the watcher ends after 24 hours at most")
-    check(!script.contains("\""), "no double quote (embedded in AppleScript)")
-    check(!script.lowercased().contains("apogee"), "nothing of Apogee's")
-    equal(MaestroHelper.stopScript(pid: 1, trigger: "/tmp/a b"), nil)
-    equal(MaestroHelper.stopScript(pid: 1, trigger: "/tmp/x';rm"), nil)
-    equal(MaestroHelper.stopScript(pid: 1, trigger: ""), nil)
+    equal(why, Wording.helperNotRestartedDetail)
+    equal(rig.view.alert?.buttons, ["Start Helper", "Quit Anyway"])
+    check(rig.view.alert?.message.contains("administrator password") ?? false, "says a password is asked")
+    check(rig.logLines.contains { $0.contains("helper.log: 2026-12-12") }, "the root log's last lines are in the Log window")
+    // The direct start fails first (launchctl's words are shown), then works.
+    rig.own.startLoads = false
+    rig.own.startResult = .ran(output: "/bin/launchctl bootstrap system /Library/LaunchDaemons/com.danielraffel.Maestro.volumeproxy.plist -> exit 5: Bootstrap failed: 5: Input/output error\nresult: not-loaded")
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    guard case .helperNotRestarted(let again)? = rig.view.alert?.kind else {
+        check(false, "helper alert again expected, got \(String(describing: rig.view.alert))")
+        return
+    }
+    check(again.contains("exit 5: Bootstrap failed"), again)
+    rig.own.startLoads = true
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    check(rig.model.terminated, "quits once the helper is loaded")
+    equal(rig.own.calls, ["administrator prompt: stop helper", "restart helper", "administrator prompt: start helper", "administrator prompt: start helper"])
+}
+
+test("Quit Anyway after a failed restart quits; a declined start prompt says so") {
+    let rig = EngineRig(ownerUnit, own: OwnSoftwareState(helperLoaded: true, helperRunning: true, helperInstalled: true))
+    rig.own.restartLoads = false
+    rig.own.startResult = .declined
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.settled })
+    rig.model.requestQuit()
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    guard case .helperNotRestarted(let why)? = rig.view.alert?.kind else {
+        check(false, "helper alert expected, got \(String(describing: rig.view.alert))")
+        return
+    }
+    check(why.contains("cancelled"), why)
+    rig.model.answerAlert(1)
+    rig.clock.run(until: { rig.model.terminated })
+    check(rig.model.terminated, "Quit Anyway quits")
+}
+
+test("a helper found installed but not running: said at the start, offered a start, asked again at quit") {
+    // Continue: the update goes on without it; at quit the start is offered again.
+    let rig = EngineRig(ownerUnit, own: OwnSoftwareState(helperInstalled: true))
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    equal(rig.view.alert?.kind, .helperNotLoaded(lastTry: nil))
+    equal(rig.view.alert?.buttons, ["Start It Now", "Continue"])
+    rig.model.answerAlert(1)
+    rig.clock.run(until: { rig.settled })
+    equal(rig.view.phase, .updateAvailable)
+    equal(rig.own.calls, [], "no prompt when the user continues")
+    rig.model.requestQuit()
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    equal(rig.view.alert?.kind, .helperNotRestarted(Wording.helperFoundStoppedDetail))
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    check(rig.model.terminated, "started, then quit")
+    equal(rig.own.calls, ["administrator prompt: start helper"])
+
+    // Start It Now: started, then the usual flow asks to stop it for the update.
+    let rig2 = EngineRig(ownerUnit, own: OwnSoftwareState(helperInstalled: true))
+    rig2.own.startLoads = false
+    rig2.own.startResult = .ran(output: "helper com.danielraffel.Maestro.volumeproxy is NOT loaded after 3 tries\nresult: not-loaded")
+    rig2.model.start()
+    rig2.model.answerAlert(0)
+    rig2.runToAlert()
+    rig2.model.answerAlert(0)
+    rig2.runToAlert()
+    guard case .helperNotLoaded(let lastTry?)? = rig2.view.alert?.kind else {
+        check(false, "the failed start is shown, got \(String(describing: rig2.view.alert))")
+        return
+    }
+    check(lastTry.contains("still not running"), lastTry)
+    check(rig2.view.alert?.message.contains("It did not start:") ?? false, rig2.view.alert?.message ?? "")
+    rig2.own.startLoads = true
+    rig2.model.answerAlert(0)
+    rig2.runToAlert()
+    equal(rig2.view.alert?.title, "The Maestro USB helper is running")
+    equal(rig2.own.calls, ["administrator prompt: start helper", "administrator prompt: start helper"])
 }
 
 // MARK: Threads

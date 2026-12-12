@@ -20,6 +20,7 @@ public enum StatusKey: Equatable, Sendable {
     case updating(UpdateSection, moduleType: ModuleType?)
     case complete
     case restartingHelper
+    case startingHelper
     /// Text from the engine for the person at the unit.
     case instruction(String)
 }
@@ -37,6 +38,11 @@ public enum AlertKind: Equatable, Sendable {
     case quitRefused
     /// The updater refused to go on (the engine's three sentences): hub, other software, ...
     case cannotContinue(UpdateFailure)
+    /// At quit: the Maestro USB helper is installed and not running. The text says why.
+    case helperNotRestarted(String)
+    /// At the start: the helper is installed and not running. `lastTry` is the outcome of a
+    /// start that was just tried, if any.
+    case helperNotLoaded(lastTry: String?)
 }
 
 public struct AlertView: Equatable, Sendable {
@@ -54,6 +60,10 @@ public struct Wording: Sendable {
     private var classic: Bool { style == .classic }
 
     public static let windowTitle = "Symphony I/O Firmware Updater"
+
+    /// The first paragraph of `.helperNotRestarted`, from the backend.
+    public static let helperNotRestartedDetail = "The updater stopped it for the update and asked for it to be started again, but it is still not running after 10 seconds."
+    public static let helperFoundStoppedDetail = "It is installed but was not running when the updater started (an earlier run may not have started it again)."
 
     public var currentBoxTitle: String { classic ? "Current Versions in Symphony I/O" : "Current" }
     public var updaterBoxTitle: String { classic ? "Firmware Updater Versions for Symphony I/O" : "Updater" }
@@ -158,6 +168,8 @@ public struct Wording: Sendable {
             return classic ? "Update Complete!!" : "Update complete. Checking the unit\u{2026}"
         case .restartingHelper:
             return classic ? "Starting the Maestro USB helper again..." : "Starting the Maestro USB helper again\u{2026}"
+        case .startingHelper:
+            return classic ? "Starting the Maestro USB helper..." : "Starting the Maestro USB helper\u{2026}"
         case .instruction(let text):
             return text
         }
@@ -298,6 +310,16 @@ public struct Wording: Sendable {
             title = classic ? "Symphony I/O Firmware Updater" : "The updater cannot continue"
             message = failure.message
             buttons = ["Check Again", "Quit"]
+        case .helperNotRestarted(let detail):
+            title = "The Maestro USB helper is not running"
+            message = detail + " Until it runs, Maestro cannot reach the Symphony I/O over USB.\n\nChoose Start Helper to start it now; macOS asks for an administrator password. If you quit anyway, macOS starts it the next time the Mac restarts."
+            buttons = ["Start Helper", "Quit Anyway"]
+        case .helperNotLoaded(let lastTry):
+            title = "The Maestro USB helper is not running"
+            var text = "It is installed but not running, so Maestro cannot reach the Symphony I/O over USB. An earlier run of the updater may not have started it again.\n\nThe update does not need it. Choose Start It Now to start it (macOS asks for an administrator password), or Continue and the updater offers to start it when it quits."
+            if let lastTry { text += "\n\nIt did not start: " + lastTry }
+            message = text
+            buttons = ["Start It Now", "Continue"]
         case .quitRefused:
             title = "The firmware is being written"
             message = "Quitting now could leave the Symphony I/O unable to start. Wait until this step has finished."

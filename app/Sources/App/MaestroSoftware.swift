@@ -2,8 +2,10 @@ import AppKit
 import Darwin
 
 // The real OwnSoftwareControl: one administrator prompt (AppleScript "with administrator
-// privileges") that stops Maestro's USB helper and leaves a root watcher that starts it again.
-// Not compiled into the tests, which use a mock.
+// privileges") runs the bundled root script Contents/Resources/helper-control.sh, which stops
+// Maestro's USB helper and leaves a watcher (a transient launchd job) that starts it again.
+// Not compiled into the tests, which use a mock; the script has its own tests
+// (Tests/helper-control-tests.sh).
 
 public final class MaestroSoftware: OwnSoftwareControl {
     static let maestroBundleID = MaestroHelper.bundleID
@@ -28,6 +30,7 @@ public final class MaestroSoftware: OwnSoftwareControl {
                 state.otherMaestroApps.append("\(app.localizedName ?? "Maestro") (\(app.bundleIdentifier ?? "no bundle id"))")
             }
         }
+        state.helperInstalled = FileManager.default.fileExists(atPath: MaestroHelper.plist)
         state.helperLoaded = MaestroSoftware.jobLoaded()
         state.helperRunning = MaestroSoftware.processRunning(MaestroSoftware.helperProcess)
         return state
@@ -61,22 +64,54 @@ public final class MaestroSoftware: OwnSoftwareControl {
         return false
     }
 
+    static var scriptPath: String {
+        (Bundle.main.resourcePath.map { ($0 as NSString).appendingPathComponent("helper-control.sh") }) ?? ""
+    }
+
+    /// Runs `command` as root through the administrator prompt. Returns its output, or the
+    /// AppleScript error (number -128: the user cancelled the prompt).
+    static func runAsAdministrator(_ command: String) -> (output: String?, errorNumber: Int, errorMessage: String) {
+        let escaped = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"\(escaped) 2>&1\" with administrator privileges"
+        guard let apple = NSAppleScript(source: source) else { return (nil, 0, "the administrator step could not be prepared") }
+        var error: NSDictionary?
+        let result = apple.executeAndReturnError(&error)
+        if let error {
+            return (nil, (error[NSAppleScript.errorNumber] as? Int) ?? 0, (error[NSAppleScript.errorMessage] as? String) ?? "")
+        }
+        // do shell script turns line feeds into carriage returns.
+        return ((result.stringValue ?? "").replacingOccurrences(of: "\r", with: "\n"), 0, "")
+    }
+
     public func stopHelper() -> OwnSoftwareStopResult {
         try? FileManager.default.removeItem(atPath: triggerPath)
-        guard let script = MaestroHelper.stopScript(pid: getpid(), trigger: triggerPath) else {
-            return .failed("the temporary folder's path cannot be used safely")
+        guard FileManager.default.isReadableFile(atPath: MaestroSoftware.scriptPath),
+              let command = MaestroHelper.stopCommand(script: MaestroSoftware.scriptPath, pid: getpid(), trigger: triggerPath) else {
+            return .failed("the updater's helper script is missing, or its path or the temporary folder's path cannot be used safely")
         }
-        let escaped = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let source = "do shell script \"\(escaped)\" with administrator privileges"
-        var error: NSDictionary?
-        guard let apple = NSAppleScript(source: source) else { return .failed("the administrator step could not be prepared") }
-        _ = apple.executeAndReturnError(&error)
-        if let error {
-            let number = (error[NSAppleScript.errorNumber] as? Int) ?? 0
-            if number == -128 { return .declined }
-            return .failed((error[NSAppleScript.errorMessage] as? String) ?? "error \(number)")
+        let run = MaestroSoftware.runAsAdministrator(command)
+        guard let output = run.output else {
+            if run.errorNumber == -128 { return .declined }
+            // A non-zero exit of the script also lands here, with its output as the message.
+            return .failed(run.errorMessage.isEmpty ? "error \(run.errorNumber)" : run.errorMessage)
         }
-        return .stopped
+        switch MaestroHelper.result(of: output) {
+        case "stopped": return .stopped
+        case "not-loaded": return .notLoaded
+        default: return .failed(output.isEmpty ? "the helper script printed nothing" : output)
+        }
+    }
+
+    public func startHelper() -> OwnSoftwareStartResult {
+        guard FileManager.default.isReadableFile(atPath: MaestroSoftware.scriptPath),
+              let command = MaestroHelper.startCommand(script: MaestroSoftware.scriptPath) else {
+            return .failed("the updater's helper script is missing or its path cannot be used safely")
+        }
+        let run = MaestroSoftware.runAsAdministrator(command)
+        if let output = run.output { return .ran(output: output) }
+        if run.errorNumber == -128 { return .declined }
+        // The script exits non-zero when the helper is not loaded; its output is the message.
+        return .ran(output: run.errorMessage)
     }
 
     public func requestHelperRestart() {
@@ -86,10 +121,17 @@ public final class MaestroSoftware: OwnSoftwareControl {
     public func waitForHelper(running: Bool, timeout: Double) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
-            let now = MaestroSoftware.processRunning(MaestroSoftware.helperProcess) || (running && MaestroSoftware.jobLoaded())
+            let now = running ? MaestroSoftware.jobLoaded() : MaestroSoftware.processRunning(MaestroSoftware.helperProcess)
             if now == running { return true }
             if Date() >= deadline { return false }
             Thread.sleep(forTimeInterval: 0.25)
         }
+    }
+
+    public func helperLogTail() -> [String] {
+        guard let text = try? String(contentsOfFile: MaestroHelper.rootLog, encoding: .utf8) else {
+            return ["(\(MaestroHelper.rootLog) could not be read)"]
+        }
+        return Array(text.split(whereSeparator: \.isNewline).suffix(12).map(String.init))
     }
 }

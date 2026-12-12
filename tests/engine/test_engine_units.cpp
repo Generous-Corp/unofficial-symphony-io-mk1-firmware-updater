@@ -746,6 +746,16 @@ TEST(host_inspection_finds_what_can_hold_the_unit) {
   // Maestro (Apogee's or this project's).
   CHECK_EQ(findHolders({"Maestro"}, none).size(), 1);
   CHECK_EQ(findHolders({"Apogee Maestro 2", "MaestroHelper"}, none).size(), 2);
+  // A root process has no proc_name() for a non-root caller; its executable
+  // path names it (the Maestro USB helper was missed this way on hardware).
+  CHECK(processName("", "/usr/local/bin/MaestroVolumeProxy") == "MaestroVolumeProxy");
+  CHECK(processName("MaestroApp", "/Applications/Maestro.app/Contents/MacOS/MaestroApp") == "MaestroApp");
+  CHECK(processName("", "").empty());
+  CHECK_EQ(findHolders({processName("", "/usr/local/bin/MaestroVolumeProxy")}, none).size(), 1);
+  // This project's ThunderBridge DriverKit driver is not a holder.
+  CHECK(findHolders({processName("", "/Library/SystemExtensions/C8D969A1-3A8B-4D59-A27E-B7E57D418D18/"
+                                     "com.danielraffel.maestro.thunderbridge.dext/com.danielraffel.maestro.thunderbridge")},
+                    none).empty());
   // launchd job files and the audio plug-in, by path.
   std::vector<std::string> asked;
   auto all = [&](const std::string& p) { asked.push_back(p); return true; };

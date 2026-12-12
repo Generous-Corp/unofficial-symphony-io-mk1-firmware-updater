@@ -244,7 +244,11 @@ class RealTransport : public Transport {
       for (int i = 0; i < n; i++) {
         if (pids[size_t(i)] == getpid()) continue;
         char name[2 * MAXCOMLEN + 1] = {0};
-        if (proc_name(pids[size_t(i)], name, sizeof name) > 0) names.push_back(name);
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        if (proc_name(pids[size_t(i)], name, sizeof name) <= 0) name[0] = 0;
+        if (proc_pidpath(pids[size_t(i)], path, sizeof path) <= 0) path[0] = 0;
+        std::string n = processName(name, path);
+        if (!n.empty()) names.push_back(n);
       }
     }
     return findHolders(names, [](const std::string& path) {

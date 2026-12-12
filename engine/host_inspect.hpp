@@ -15,6 +15,13 @@ namespace symfw {
 std::vector<HolderFinding> findHolders(const std::vector<std::string>& processNames,
                                        const std::function<bool(const std::string&)>& pathExists);
 
+// Pure: the name to inspect for one process. proc_name() answers only for a
+// process of the caller's own user, so a root process (the Maestro USB helper
+// /usr/local/bin/MaestroVolumeProxy) comes back with an empty name; its
+// executable path (proc_pidpath()) still answers, and its last component is
+// used instead.
+std::string processName(const std::string& procName, const std::string& executablePath);
+
 struct UsbParentFact {
   std::string className;
   uint16_t vid = 0;

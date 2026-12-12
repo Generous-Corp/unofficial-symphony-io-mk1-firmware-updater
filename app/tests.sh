@@ -5,6 +5,8 @@
 #    engine's SIMULATED unit (../sim). The test binary links engine/real_transport_absent.cpp
 #    and is checked to link no IOKit, so it cannot reach a USB device. The administrator step
 #    and the power assertion are recorders. No window.
+# 2a. Tools/helper-control.sh (the root script for Maestro's USB helper) against a fake
+#    launchctl, unprivileged (Tests/helper-control-tests.sh).
 # 3. Builds both configurations of the app and checks that the release one contains no demo,
 #    snapshot, self-check or simulator code, takes no options, and is arm64 only.
 # Exits non-zero on any failure.
@@ -17,6 +19,9 @@ mkdir -p "$WORK_DIR/module-cache"
 swiftc -Onone -module-cache-path "$WORK_DIR/module-cache" -target "$TARGET" -swift-version 5 \
   -D DEMO -module-name UpdaterTests Sources/Core/*.swift Tests/main.swift -o "$WORK_DIR/updater-tests"
 "$WORK_DIR/updater-tests"
+
+echo "helper control script (fake launchctl, unprivileged):"
+Tests/helper-control-tests.sh
 
 echo "engine backend (simulated unit):"
 Tools/build-engine.sh sim "$PWD/$WORK_DIR/engine-tests"
@@ -86,6 +91,8 @@ firmware_count=$(ls "$RELEASE_APP/Contents/Resources/Firmware" | wc -l | tr -d '
   && ok "release bundle carries the 19 images and the version list, all verified ($firmware_count files)" \
   || bad "release bundle firmware: $firmware_count files or a failed check"
 
+cmp -s Tools/helper-control.sh "$RELEASE_APP/Contents/Resources/helper-control.sh" \
+  && ok "release bundle carries Tools/helper-control.sh unchanged" || bad "release bundle helper-control.sh missing or different"
 code=0; "$RELEASE_BIN" --demo >/dev/null 2>&1 || code=$?
 (( code == 2 )) && ok "release binary refuses --demo (exit 2)" || bad "release binary --demo exit $code, want 2"
 code=0; "$RELEASE_BIN" --snapshot "$WORK_DIR/none" >/dev/null 2>&1 || code=$?
