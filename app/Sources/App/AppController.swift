@@ -251,6 +251,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var selfCheck: SelfCheck?
 #endif
     private var allowTerminate = false
+    /// The Terms of Use: the sheet at launch, and the read-only window from the menu.
+    private var termsSheet: TermsWindowController?
+    private var termsViewer: TermsWindowController?
+    private var loadedTerms: Terms?
     /// The engine's log, live (View > Show Log).
     private(set) lazy var logWindow = LogWindowController(logPath: { [weak self] in (self?.backend as? EngineBackend)?.logPath })
 
@@ -291,6 +295,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func startModel() {
+        // The Terms of Use come first: every run on a unit (not the demo) needs this version
+        // agreed to before the model asks anything of the backend.
+#if DEMO
+        let needsTerms = options.demo == nil
+#else
+        let needsTerms = true
+#endif
+        loadedTerms = TermsText.load()
+        var agreement: TermsAgreement?
+        if needsTerms {
+            guard let terms = loadedTerms else {
+                let alert = NSAlert()
+                alert.messageText = "The Terms of Use are missing"
+                alert.informativeText = "This copy of the updater is incomplete (Contents/Resources/TERMS.md). Download it again. Nothing was done."
+                alert.addButton(withTitle: "Quit")
+                alert.runModal()
+                Darwin.exit(1)
+            }
+            agreement = TermsAgreement(terms: terms, store: settings)
+        }
 #if DEMO
         if let scenario = options.demo {
             backend = DemoBackend(scenario: scenario, speed: options.speed, scheduler: scheduler)
@@ -303,7 +327,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let engine = backend as? EngineBackend {
             engine.logHandler = { [weak self] lines in self?.logWindow.append(lines) }
         }
-        model = UpdaterModel(backend: backend, style: options.style, scheduler: scheduler, pace: 1 / options.speed)
+        model = UpdaterModel(backend: backend, style: options.style, scheduler: scheduler, pace: 1 / options.speed, terms: agreement)
         model.onChange = { [weak self] in self?.modelChanged() }
         model.onTerminate = { [weak self] in
             DispatchQueue.main.async {
@@ -350,6 +374,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Shows the model's alert as a sheet, and takes down one the model no longer wants.
     private func syncAlert() {
+        syncTerms()
+        if case .terms? = model.view.alert?.kind { return }
         let wanted = model.view.alert
         if let shown = shownAlert {
             if shown.view == wanted { return }
@@ -369,6 +395,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
+    /// The Terms of Use sheet, while the model waits for "I Agree".
+    private func syncTerms() {
+        let wanted = model.view.alert.flatMap { view -> AlertView? in
+            if case .terms = view.kind { return view }
+            return nil
+        }
+        if let sheet = termsSheet, wanted == nil {
+            termsSheet = nil
+            window.endSheet(sheet.window)
+        }
+        guard let wanted, termsSheet == nil, let terms = loadedTerms else { return }
+        let source = model
+        let sheet = TermsWindowController(terms: terms, buttons: wanted.buttons) { [weak self] index in
+            guard let self, source === self.model, let shown = self.termsSheet else { return }
+            self.termsSheet = nil
+            self.window.endSheet(shown.window)
+            self.model.answerAlert(index)
+        }
+        termsSheet = sheet
+        window.beginSheet(sheet.window)
+    }
+
+    @objc func showTerms() {
+        if let viewer = termsViewer {
+            viewer.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard let terms = loadedTerms else { NSSound.beep(); return }
+        let viewer = TermsWindowController(terms: terms, buttons: ["Close"]) { [weak self] _ in
+            self?.termsViewer?.window.orderOut(nil)
+            self?.termsViewer = nil
+        }
+        viewer.window.isReleasedWhenClosed = false
+        viewer.window.center()
+        termsViewer = viewer
+        viewer.window.makeKeyAndOrderFront(nil)
+    }
+
     // MARK: Quit
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -381,6 +445,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Not agreed yet: nothing was started, so Quit just quits.
+        if model?.termsPending == true { return .terminateNow }
         // Checked again here: nothing may end the process while an image is being written.
         if backend?.quitPermission == .refusedWriteInProgress {
             model.requestQuit()
@@ -406,6 +472,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let appMenu = NSMenu()
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         appMenu.addItem(withTitle: "About \(name)" + (version.map { " \($0)" } ?? ""), action: #selector(showAbout), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "Terms of Use\u{2026}", action: #selector(showTerms), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide \(name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

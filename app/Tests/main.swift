@@ -119,6 +119,112 @@ let failureSentences = [
     "Restart the Symphony I/O (power off, then on) and run the update again.",
 ]
 
+// MARK: Terms of Use
+
+/// Forwards to a DemoBackend and records every member used, properties included.
+final class RecordingBackend: UpdaterBackend {
+    let inner: DemoBackend
+    private(set) var used: [String] = []
+    init(_ inner: DemoBackend) { self.inner = inner }
+    var titleBarNotice: String? { used.append("titleBarNotice"); return inner.titleBarNotice }
+    var isSimulation: Bool { used.append("isSimulation"); return inner.isSimulation }
+    func note(_ text: String) { used.append("note"); inner.note(text) }
+    func preflight(_ c: @escaping (PreflightResult) -> Void) { used.append("preflight"); inner.preflight(c) }
+    func stopOwnSoftware(_ c: @escaping (Bool) -> Void) { used.append("stopOwnSoftware"); inner.stopOwnSoftware(c) }
+    func restoreOwnSoftware(_ c: @escaping (HelperRestore) -> Void) { used.append("restoreOwnSoftware"); inner.restoreOwnSoftware(c) }
+    func startHelper(_ c: @escaping (HelperRestore) -> Void) { used.append("startHelper"); inner.startHelper(c) }
+    func findUnits(_ c: @escaping ([UnitRef]) -> Void) { used.append("findUnits"); inner.findUnits(c) }
+    func setIdentify(_ on: Bool, unit: UnitRef) { used.append("setIdentify"); inner.setIdentify(on, unit: unit) }
+    func readUnit(_ unit: UnitRef, _ c: @escaping (Result<UnitReport, ReadFailure>) -> Void) { used.append("readUnit"); inner.readUnit(unit, c) }
+    func startUpdate(unit: UnitRef, force: Bool, acceptOneWayModuleWrites: Bool, events: @escaping (UpdateEvent) -> Void) {
+        used.append("startUpdate")
+        inner.startUpdate(unit: unit, force: force, acceptOneWayModuleWrites: acceptOneWayModuleWrites, events: events)
+    }
+    var logHandler: (([String]) -> Void)? {
+        get { used.append("logHandler"); return inner.logHandler }
+        set { used.append("logHandler="); inner.logHandler = newValue }
+    }
+    var quitPermission: QuitPermission { used.append("quitPermission"); return inner.quitPermission }
+    func cancelUpdate() { used.append("cancelUpdate"); inner.cancelUpdate() }
+    /// Everything but the title-bar text, which only labels the window.
+    var calls: [String] { used.filter { $0 != "titleBarNotice" } }
+}
+
+let termsText = "# Terms\n\nEffective date: December 12, 2026\n\nRead all of this.\n"
+
+func termsRig(_ store: SettingsStore, text: String = termsText) -> (UpdaterModel, RecordingBackend, ManualScheduler, () -> Int) {
+    let clock = ManualScheduler()
+    let backend = RecordingBackend(DemoBackend(scenario: .maestroRunning, speed: 1, scheduler: clock))
+    let agreement = TermsAgreement(terms: Terms(text: text)!, store: store)
+    let model = UpdaterModel(backend: backend, style: .modern, scheduler: clock, terms: agreement)
+    var terminations = 0
+    model.onTerminate = { terminations += 1 }
+    return (model, backend, clock, { terminations })
+}
+
+test("terms: the version is the Effective date line; none without it") {
+    equal(Terms(text: termsText)?.version, "December 12, 2026")
+    equal(Terms.version(of: "# T\nEffective date:   \n"), nil)
+    check(Terms(text: "# no date") == nil)
+}
+
+test("terms: shown first; no backend use of any kind until I Agree; Quit quits without any") {
+    let store = MemorySettingsStore()
+    let (model, backend, clock, terminations) = termsRig(store)
+    model.start()
+    equal(model.view.alert?.kind, .terms(version: "December 12, 2026"))
+    equal(model.view.alert?.buttons, ["I Agree", "Quit"])
+    check(model.termsPending)
+    clock.run(until: { false })
+    // Cmd-Q / close while the terms are up: quits, asks nothing of the backend.
+    model.requestQuit()
+    equal(terminations(), 1)
+    equal(backend.calls, [], "nothing asked of the backend before agreement")
+    equal(store.string(forKey: TermsAgreement.key), nil, "nothing remembered")
+    equal(backend.inner.ownSoftwareLog, [], "the helper was not touched")
+
+    let (model2, backend2, _, terminations2) = termsRig(store)
+    model2.start()
+    model2.answerAlert(1)
+    equal(terminations2(), 1)
+    equal(backend2.calls, [])
+}
+
+test("terms: I Agree is remembered per version, logged, then the usual start") {
+    let store = MemorySettingsStore()
+    let (model, backend, clock, _) = termsRig(store)
+    model.start()
+    model.answerAlert(0)
+    equal(store.string(forKey: TermsAgreement.key), "December 12, 2026")
+    equal(backend.calls.first, "note", "the agreement is the first thing the backend hears")
+    equal(backend.inner.notes, ["Terms of Use (version December 12, 2026): agreed now"])
+    equal(model.view.alert?.kind, .launch)
+    model.answerAlert(0)
+    clock.run(until: { model.view.alert != nil })
+    check(backend.calls.contains("preflight"), "the flow goes on")
+
+    // Next run, same version: not asked again, logged as agreed earlier.
+    let (again, backendAgain, _, _) = termsRig(store)
+    again.start()
+    equal(again.view.alert?.kind, .launch)
+    equal(backendAgain.inner.notes, ["Terms of Use (version December 12, 2026): agreed on an earlier run"])
+
+    // A new text (new date): asked again, nothing used before.
+    let newer = termsText.replacingOccurrences(of: "December 12, 2026", with: "January 5, 2027")
+    let (changed, backendChanged, _, _) = termsRig(store, text: newer)
+    changed.start()
+    equal(changed.view.alert?.kind, .terms(version: "January 5, 2027"))
+    equal(backendChanged.calls, [])
+    changed.answerAlert(0)
+    equal(store.string(forKey: TermsAgreement.key), "January 5, 2027")
+}
+
+test("terms: the demo and the flow tests have none") {
+    let rig = Rig(.secondaryOnly, .modern)
+    rig.model.start()
+    equal(rig.view.alert?.kind, .launch)
+}
+
 // MARK: Rules
 
 test("version table") {

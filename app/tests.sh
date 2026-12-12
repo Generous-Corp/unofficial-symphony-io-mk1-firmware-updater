@@ -91,6 +91,8 @@ firmware_count=$(ls "$RELEASE_APP/Contents/Resources/Firmware" | wc -l | tr -d '
   && ok "release bundle carries the 19 images and the version list, all verified ($firmware_count files)" \
   || bad "release bundle firmware: $firmware_count files or a failed check"
 
+cmp -s ../TERMS.md "$RELEASE_APP/Contents/Resources/TERMS.md" \
+  && ok "release bundle carries TERMS.md identical to the repository's" || bad "release bundle TERMS.md missing or different"
 cmp -s Tools/helper-control.sh "$RELEASE_APP/Contents/Resources/helper-control.sh" \
   && ok "release bundle carries Tools/helper-control.sh unchanged" || bad "release bundle helper-control.sh missing or different"
 code=0; "$RELEASE_BIN" --demo >/dev/null 2>&1 || code=$?

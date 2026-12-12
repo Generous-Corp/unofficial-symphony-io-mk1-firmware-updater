@@ -31,6 +31,13 @@ struct symfw_session {
 
 namespace {
 
+// Every log line also goes to the app (its Log window).
+void installSink(symfw_session* s) {
+  s->log.setSink([s](const std::string& line) {
+    if (s->cb.log_line) s->cb.log_line(s->cb.ctx, line.c_str());
+  });
+}
+
 // ---------------------------------------------------------------- JSON
 class Json {
  public:
@@ -347,10 +354,7 @@ bool openSessionLog(symfw_session* s, const char* logPath, const char* transport
   s->log.header("transport", transportName);
   s->log.header("images", s->imagesDir);
   s->log.header("dry-run", "no");
-  symfw_session* self = s;
-  s->log.setSink([self](const std::string& line) {
-    if (self->cb.log_line) self->cb.log_line(self->cb.ctx, line.c_str());
-  });
+  installSink(s);
   return true;
 }
 
@@ -447,6 +451,17 @@ void symfw_session_free(symfw_session* s) {
 }
 
 const char* symfw_session_log_path(symfw_session* s) { return s ? s->log.path().c_str() : ""; }
+
+void symfw_session_note(symfw_session* s, const char* text, int echo) {
+  if (!s || !text) return;
+  try {
+    if (!echo) s->log.setSink(nullptr);
+    s->log.line('N', s->transport->nowUs(), std::string("app: ") + text);
+    if (!echo) installSink(s);
+  } catch (...) {
+    installSink(s);
+  }
+}
 
 char* symfw_observe(symfw_session* s) {
   return guarded(s, "observe", [&]() {

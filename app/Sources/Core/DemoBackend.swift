@@ -161,6 +161,10 @@ public final class DemoBackend: UpdaterBackend {
     public var titleBarNotice: String? { DemoBackend.notice }
     public var isSimulation: Bool { true }
 
+    /// Lines given to `note(_:)`.
+    public private(set) var notes: [String] = []
+    public func note(_ text: String) { notes.append(text) }
+
     public func preflight(_ completion: @escaping (PreflightResult) -> Void) {
         wait(Timing.preflight) { [self] in
             if apogeeFindingsLeft > 0 {

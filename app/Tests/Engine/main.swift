@@ -465,6 +465,7 @@ test("the helper does not come back after the update: the user is told and offer
     equal(rig.view.alert?.buttons, ["Start Helper", "Quit Anyway"])
     check(rig.view.alert?.message.contains("administrator password") ?? false, "says a password is asked")
     check(rig.logLines.contains { $0.contains("helper.log: 2026-12-12") }, "the root log's last lines are in the Log window")
+    check(rig.fileLog().contains("app: helper.log: 2026-12-12"), "and in the session log file")
     // The direct start fails first (launchctl's words are shown), then works.
     rig.own.startLoads = false
     rig.own.startResult = .ran(output: "/bin/launchctl bootstrap system /Library/LaunchDaemons/com.danielraffel.Maestro.volumeproxy.plist -> exit 5: Bootstrap failed: 5: Input/output error\nresult: not-loaded")
@@ -545,6 +546,18 @@ test("a helper found installed but not running: said at the start, offered a sta
     rig2.runToAlert()
     equal(rig2.view.alert?.title, "The Maestro USB helper is running")
     equal(rig2.own.calls, ["administrator prompt: start helper", "administrator prompt: start helper"])
+}
+
+test("app lines reach the session log file once, including those from before the session existed") {
+    let rig = EngineRig(ownerUnit)
+    rig.backend.note("Terms of Use (version December 12, 2026): agreed now")
+    rig.toUnit()
+    rig.backend.note("after the read")
+    let file = rig.fileLog()
+    equal(file.components(separatedBy: "app: Terms of Use (version December 12, 2026): agreed now").count - 1, 1, "once in the file")
+    check(file.range(of: "N t=[0-9]+ app: after the read", options: .regularExpression) != nil, "an N line with a time")
+    equal(rig.logLines.filter { $0.contains("agreed now") }.count, 1, "once in the Log window")
+    equal(rig.logLines.filter { $0.contains("after the read") }.count, 1, "once in the Log window")
 }
 
 // MARK: Threads

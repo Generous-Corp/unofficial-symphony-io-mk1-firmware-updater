@@ -168,7 +168,11 @@ public final class EngineBackend: UpdaterBackend {
             }
             if session == nil && sessionError == nil {
                 switch makeSession(box.callbacks()) {
-                case .success(let s): session = s
+                case .success(let s):
+                    session = s
+                    // App lines from before the session existed go into its file (already shown).
+                    for text in unwrittenNotes { symfw_session_note(s, text, 0) }
+                    unwrittenNotes.removeAll()
                 case .failure(let e): sessionError = e.message
                 }
             }
@@ -198,6 +202,22 @@ public final class EngineBackend: UpdaterBackend {
                                                       next: "Quit the updater and open it again."),
                             devices: [], holders: [], findings: [], before: reads, after: reads, decision: decision,
                             haveAfterDecision: false, afterDecision: decision, sections: [], fullyVerified: false)
+    }
+
+    /// Confined to the engine's queue: app lines from before the session existed.
+    private var unwrittenNotes: [String] = []
+
+    /// An app line ("N t=... app: <text>") in the session log and the Log window. On the
+    /// engine's queue, so it is written in order with the flows' own lines.
+    public func note(_ text: String) {
+        executor.background { [self] in
+            if let session {
+                symfw_session_note(session, text, 1)
+            } else {
+                unwrittenNotes.append(text)
+                appendLog("N app: \(text)")
+            }
+        }
     }
 
     private func appendLog(_ line: String) {
@@ -271,22 +291,22 @@ public final class EngineBackend: UpdaterBackend {
         switch ownSoftware.stopHelper() {
         case .stopped:
             helperStopped = true
-            appendLog("N app: the Maestro USB helper (\(MaestroHelper.label)) was stopped; it is started again when the updater quits")
+            note("the Maestro USB helper (\(MaestroHelper.label)) was stopped; it is started again when the updater quits")
             executor.background { [self] in
                 let gone = ownSoftware.waitForHelper(running: false, timeout: 10)
                 executor.main { [self] in
-                    if !gone { appendLog("N app: the Maestro USB helper's process is still running 10 s after it was stopped") }
+                    if !gone { note("the Maestro USB helper's process is still running 10 s after it was stopped") }
                     completion(gone)
                 }
             }
         case .notLoaded:
-            appendLog("N app: the Maestro USB helper's job was not loaded when the administrator prompt ran; nothing was stopped")
+            note("the Maestro USB helper's job was not loaded when the administrator prompt ran; nothing was stopped")
             completion(true)
         case .declined:
-            appendLog("N app: the administrator prompt was declined; the Maestro USB helper was not stopped")
+            note("the administrator prompt was declined; the Maestro USB helper was not stopped")
             completion(false)
         case .failed(let why):
-            appendLog("N app: the Maestro USB helper could not be stopped: \(why)")
+            note("the Maestro USB helper could not be stopped: \(why)")
             completion(false)
         }
     }
@@ -297,14 +317,14 @@ public final class EngineBackend: UpdaterBackend {
             // running (an earlier run's restart may have failed).
             let own = ownSoftware.state()
             if own.helperStoppedOutside {
-                appendLog("N app: the Maestro USB helper is installed (\(MaestroHelper.plist)) but its job is not loaded")
+                note("the Maestro USB helper is installed (\(MaestroHelper.plist)) but its job is not loaded")
                 completion(.notRunning(Wording.helperFoundStoppedDetail))
             } else {
                 completion(.done)
             }
             return
         }
-        appendLog("N app: asking the watcher to start the Maestro USB helper again")
+        note("asking the watcher to start the Maestro USB helper again")
         // On the engine's serial queue, so it runs after any flow still talking to the unit
         // (Quit while the versions are being read): the helper and the engine never talk to
         // the unit at once.
@@ -315,35 +335,35 @@ public final class EngineBackend: UpdaterBackend {
             executor.main { [self] in
                 helperStopped = false
                 if loaded {
-                    appendLog("N app: the Maestro USB helper's job is loaded again")
+                    note("the Maestro USB helper's job is loaded again")
                     completion(.done)
                     return
                 }
-                appendLog("N app: the Maestro USB helper's job is not loaded \(Int(MaestroHelper.restartWait)) s after the restart was asked for; the last lines of \(MaestroHelper.rootLog):")
-                for line in tail { appendLog("N helper.log: \(line)") }
+                note("the Maestro USB helper's job is not loaded \(Int(MaestroHelper.restartWait)) s after the restart was asked for; the last lines of \(MaestroHelper.rootLog):")
+                for line in tail { note("helper.log: \(line)") }
                 completion(.notRunning(Wording.helperNotRestartedDetail))
             }
         }
     }
 
     public func startHelper(_ completion: @escaping (HelperRestore) -> Void) {
-        appendLog("N app: starting the Maestro USB helper directly (administrator prompt)")
+        note("starting the Maestro USB helper directly (administrator prompt)")
         switch ownSoftware.startHelper() {
         case .declined:
-            appendLog("N app: the administrator prompt was declined; the Maestro USB helper was not started")
+            note("the administrator prompt was declined; the Maestro USB helper was not started")
             completion(.notRunning("The administrator prompt was cancelled, so the helper was not started."))
         case .failed(let why):
-            appendLog("N app: the Maestro USB helper could not be started: \(why)")
+            note("the Maestro USB helper could not be started: \(why)")
             completion(.notRunning("The start could not be run: \(why)"))
         case .ran(let output):
-            for line in output.split(whereSeparator: \.isNewline) { appendLog("N helper-control: \(line)") }
+            for line in output.split(whereSeparator: \.isNewline) { note("helper-control: \(line)") }
             if ownSoftware.state().helperLoaded {
                 helperStopped = false
-                appendLog("N app: the Maestro USB helper's job is loaded")
+                note("the Maestro USB helper's job is loaded")
                 completion(.done)
                 return
             }
-            appendLog("N app: the Maestro USB helper's job is still not loaded")
+            note("the Maestro USB helper's job is still not loaded")
             let last = output.split(whereSeparator: \.isNewline).last(where: { $0.contains("-> exit") }).map(String.init)
             completion(.notRunning("The administrator prompt ran, but the helper is still not running."
                 + (last.map { " launchctl reported: \($0)." } ?? "")))

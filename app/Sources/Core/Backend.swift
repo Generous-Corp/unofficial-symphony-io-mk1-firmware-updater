@@ -246,6 +246,9 @@ public protocol UpdaterBackend: AnyObject {
     /// True when nothing real happens (no unit, no other software is touched).
     var isSimulation: Bool { get }
 
+    /// A line for the session log (the user agreed to the Terms of Use, ...). Touches no unit.
+    func note(_ text: String)
+
     /// Looks for other software that can hold the unit. Sends nothing to any unit.
     func preflight(_ completion: @escaping (PreflightResult) -> Void)
 

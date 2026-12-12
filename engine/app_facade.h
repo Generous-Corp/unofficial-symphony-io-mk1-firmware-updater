@@ -73,6 +73,12 @@ void symfw_session_free(symfw_session *session);
 /* Path of the session's log file (owned by the session). */
 const char *symfw_session_log_path(symfw_session *session);
 
+/* An "N" line from the app in the session log ("app: <text>"), e.g. the agreement to the Terms
+ * of Use or what happened to the Maestro USB helper. Sent to the log_line callback too unless
+ * echo is 0 (a line the app has already shown). Touches no unit. Call it on the thread that
+ * runs the flows. */
+void symfw_session_note(symfw_session *session, const char *text, int echo);
+
 /* Flows. Each returns a JSON object (free it with symfw_string_free):
  *   {"ok":bool, "flow":..., "summary":..., "stop":{"where","what","condition","next"},
  *    "devices":[...], "holders":[...], "findings":[...], "before":{reads}, "after":{reads},

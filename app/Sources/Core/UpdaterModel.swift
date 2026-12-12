@@ -99,8 +99,13 @@ public final class UpdaterModel {
     private var detectionTries = 0
     private var generation = 0
 
-    public init(backend: UpdaterBackend?, style: WindowStyle = .modern, scheduler: Scheduler, pace: Double = 1) {
+    /// The Terms of Use the user must agree to first; nil: none (demo, tests of the flow).
+    private let terms: TermsAgreement?
+
+    public init(backend: UpdaterBackend?, style: WindowStyle = .modern, scheduler: Scheduler, pace: Double = 1,
+                terms: TermsAgreement? = nil) {
         self.backend = backend
+        self.terms = terms
         self.style = style
         self.scheduler = scheduler
         self.pace = pace
@@ -109,8 +114,30 @@ public final class UpdaterModel {
 
     // MARK: Inputs
 
-    /// Shows the launch alert, or the "not connected" state when there is no engine.
+    /// Asks for agreement to the Terms of Use when this version has not been agreed to; nothing
+    /// is asked of the backend (no unit, no helper) until it is. Then the launch alert, or the
+    /// "not connected" state when there is no engine.
     public func start() {
+        if let terms, !terms.agreed {
+            phase = .launch
+            alertKind = .terms(version: terms.terms.version)
+            publish()
+            return
+        }
+        startAfterTerms(agreedNow: false)
+    }
+
+    /// True while the Terms of Use are waiting for "I Agree".
+    public var termsPending: Bool {
+        if case .terms? = alertKind { return true }
+        return false
+    }
+
+    private func startAfterTerms(agreedNow: Bool) {
+        if let terms {
+            backend?.note(agreedNow ? "Terms of Use (version \(terms.terms.version)): agreed now"
+                                    : "Terms of Use (version \(terms.terms.version)): agreed on an earlier run")
+        }
         guard backend != nil else {
             phase = .notConnected
             statusKey = .notConnected
@@ -128,6 +155,16 @@ public final class UpdaterModel {
         let first = index == 0
         alertKind = nil
         switch kind {
+        case .terms:
+            if first {
+                terms?.record()
+                startAfterTerms(agreedNow: true)
+            } else {
+                // Quit: nothing was started, so nothing is asked of the backend.
+                phase = .exit
+                publish()
+                terminate()
+            }
         case .launch, .apogeeSoftware:
             if first { beginPreflight() } else { exit() }
         case .ownSoftware(let maestroApp, _, _):
@@ -206,6 +243,10 @@ public final class UpdaterModel {
     /// Quit from the menu, Cmd-Q or the close button. Refused while an image is being written.
     public func requestQuit() {
         guard !terminated, phase != .exit else { return }
+        if termsPending {
+            answerAlert(1)
+            return
+        }
         if backend?.quitPermission == .refusedWriteInProgress {
             alertKind = .quitRefused
             publish()

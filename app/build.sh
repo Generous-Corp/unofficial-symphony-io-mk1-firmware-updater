@@ -74,6 +74,10 @@ done
 "$WORK_DIR/verify-images" "$FIRMWARE_OUT" >/dev/null || { echo "build.sh: the firmware images failed the check" >&2; exit 1; }
 # The root script that stops and starts Maestro's USB helper (run from the administrator prompt).
 install -m 755 Tools/helper-control.sh "$APP_DIR/Contents/Resources/helper-control.sh"
+# The Terms of Use, from the repository's TERMS.md (the only copy). Its "Effective date:" line is
+# the version the user agrees to.
+grep -q '^Effective date: ..*' ../TERMS.md || { echo "build.sh: ../TERMS.md has no 'Effective date:' line" >&2; exit 1; }
+install -m 644 ../TERMS.md "$APP_DIR/Contents/Resources/TERMS.md"
 
 # 4. The app.
 swiftc -O -module-cache-path "$WORK_DIR/module-cache" -target "$TARGET" -swift-version 5 \

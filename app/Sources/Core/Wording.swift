@@ -26,6 +26,8 @@ public enum StatusKey: Equatable, Sendable {
 }
 
 public enum AlertKind: Equatable, Sendable {
+    /// The Terms of Use (TERMS.md), shown in full by the window; "I Agree" or "Quit".
+    case terms(version: String)
     case launch
     case apogeeSoftware([String])
     case ownSoftware(maestroApp: Bool, helper: Bool, simulated: Bool)
@@ -219,6 +221,10 @@ public struct Wording: Sendable {
     public func alert(_ kind: AlertKind) -> AlertView {
         let title: String, message: String, buttons: [String]
         switch kind {
+        case .terms(let version):
+            title = "Terms of Use"
+            message = "Effective date: \(version). Read the terms in full. The updater does nothing with a Symphony I/O or the Maestro USB helper until you agree."
+            buttons = ["I Agree", "Quit"]
         case .launch:
             if classic {
                 title = "Symphony I/O Firmware Updater"
