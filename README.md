@@ -12,7 +12,7 @@ This project is not made by, endorsed by, or supported by Apogee Electronics. "A
 - **Writing a module is one-way.** The unit cannot send its current firmware back to the Mac, so the version it replaces cannot be saved or restored. Only the versions bundled here can be written.
 - **The unit cannot report a failed write.** The updater learns the result when the unit restarts and reports its versions. A write that is interrupted (power, cable, sleep) can leave a module or the unit unusable.
 - Firmware updates can damage hardware that cannot be repaired or replaced. If your unit works and you have no specific reason to update, do not update.
-- The authors accept no liability for any damage or loss. See LICENSE-NOTES below.
+- The authors accept no liability for any damage or loss. See TERMS.md.
 
 ## Why it exists
 
@@ -35,6 +35,8 @@ One known reason to update: an AD16 module on version 6 produces noise on its in
 
 The firmware images are Apogee's and are not in the source tree. Release builds bundle them unchanged and check each by SHA-256 before use.
 
-## LICENSE-NOTES
+## Terms and licence
 
-Provided "as is", without warranty of any kind, express or implied, including fitness for a particular purpose. In no event are the authors liable for any claim, damages or other liability arising from its use.
+You must agree to [TERMS.md](TERMS.md) before the app will talk to a unit. In short: tested on one unit only, the firmware and trademarks are Apogee's, use Apogee's own 5.4c updater if you can, and you use this entirely at your own risk with no warranty and no liability on the authors.
+
+This project's own source code is under the MIT License ([LICENSE](LICENSE)). That licence does not cover Apogee's firmware files.
