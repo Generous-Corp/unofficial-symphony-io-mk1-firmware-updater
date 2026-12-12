@@ -251,6 +251,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var selfCheck: SelfCheck?
 #endif
     private var allowTerminate = false
+    /// The engine's log, live (View > Show Log).
+    private(set) lazy var logWindow = LogWindowController(logPath: { [weak self] in (self?.backend as? EngineBackend)?.logPath })
 
     init(options: Options, settings: SettingsStore = UserDefaultsStore()) {
         self.options = options
@@ -298,6 +300,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 #else
         backend = AppController.makeEngineBackend()
 #endif
+        if let engine = backend as? EngineBackend {
+            engine.logHandler = { [weak self] lines in self?.logWindow.append(lines) }
+        }
         model = UpdaterModel(backend: backend, style: options.style, scheduler: scheduler, pace: 1 / options.speed)
         model.onChange = { [weak self] in self?.modelChanged() }
         model.onTerminate = { [weak self] in
@@ -414,6 +419,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item.target = self
             item.representedObject = choice.rawValue
         }
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "Show Log", action: #selector(showLog), keyEquivalent: "l").target = self
         viewItem.submenu = viewMenu
         main.addItem(viewItem)
 
@@ -455,6 +462,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
 #endif
         return true
+    }
+
+    @objc func showLog() {
+        logWindow.showWindow(nil)
     }
 
     @objc private func chooseAppearance(_ sender: NSMenuItem) {
