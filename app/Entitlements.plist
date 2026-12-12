@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of the signed release (hardened runtime, not sandboxed). See build.sh.
+  - USB: a non-sandboxed app opens the unit through IOKit/IOUSBLib without an entitlement
+    (com.apple.security.device.usb applies only to sandboxed apps), so none is listed.
+  - Administrator prompt: NSAppleScript "do shell script ... with administrator privileges" runs
+    in this process and sends no Apple Event to another app. The apple-events entitlement is a
+    precaution for the hardened runtime; it was not verified to be needed (no signed run yet).
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>

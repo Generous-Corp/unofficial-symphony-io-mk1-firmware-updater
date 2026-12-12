@@ -13,6 +13,11 @@
 # firmware images and UpdateVersionsList.plist in Contents/Resources/Firmware, copied from
 # config.sh's FIRMWARE_IMAGES_DIR and checked against the engine's sha256 table.
 # Without --demo both run the engine against a real unit. arm64 only.
+#
+# Signing: SIGN_IDENTITY (environment) names a Developer ID Application identity; when it is set
+# the bundle is signed with it, with the hardened runtime, a secure timestamp and
+# Entitlements.plist. Unset: not signed with an identity (only the linker's ad-hoc signature of
+# the executable). Notarization is not done here.
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./config.sh
@@ -95,9 +100,20 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHumanReadableCopyright</key><string>Unofficial. Not made or supported by Apogee.</string>
+  <key>NSAppleEventsUsageDescription</key><string>The updater asks for an administrator password once to stop the Maestro USB helper during the update and to start it again afterwards.</string>
 </dict>
 </plist>
 PLIST
 plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null
+plutil -lint Entitlements.plist >/dev/null
 
-echo "Built $APP_DIR ($CONFIGURATION, $(lipo -archs "$APP_DIR/Contents/MacOS/$EXECUTABLE"), version $APP_VERSION ($APP_BUILD), icon $APP_ICON, $(ls "$FIRMWARE_OUT" | wc -l | tr -d ' ') firmware files verified)"
+# 5. Signing (optional): the whole bundle, last, so that the images and Info.plist are sealed.
+SIGNED="not signed with an identity"
+if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+  codesign --force --options runtime --timestamp --entitlements Entitlements.plist \
+    --sign "$SIGN_IDENTITY" "$APP_DIR"
+  codesign --verify --strict --deep "$APP_DIR"
+  SIGNED="signed by $SIGN_IDENTITY, hardened runtime"
+fi
+
+echo "Built $APP_DIR ($CONFIGURATION, $(lipo -archs "$APP_DIR/Contents/MacOS/$EXECUTABLE"), version $APP_VERSION ($APP_BUILD), icon $APP_ICON, $(ls "$FIRMWARE_OUT" | wc -l | tr -d ' ') firmware files verified, $SIGNED)"
