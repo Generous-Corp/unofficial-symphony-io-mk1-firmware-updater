@@ -1,7 +1,7 @@
 import Foundation
 
-// The window talks only to `UpdaterBackend`. `DemoBackend` is the only implementation in
-// this build; the flashing engine is added later behind the same protocol.
+// The window talks only to `UpdaterBackend`. `DemoBackend` (demo build only) scripts it;
+// `EngineBackend` (Sources/Engine) runs the flashing engine behind the same protocol.
 //
 // Every completion and event handler is called on the main thread.
 
@@ -186,6 +186,8 @@ public enum UpdateEvent: Equatable, Sendable {
     case sectionVerified(UpdateSection, report: UnitReport)
     /// All sections are done; the final check of the whole unit follows.
     case allSectionsDone
+    /// The person at the unit has to do something (for example switch the unit off and on).
+    case instruction(String)
     /// Always the last event. Success carries the unit as it reads after the final check.
     case finished(Result<UnitReport, UpdateFailure>)
 }
@@ -204,8 +206,8 @@ public enum PreflightResult: Equatable, Sendable {
     /// Apogee's software is present and able to hold the unit. This app reports it and never
     /// stops, unloads or changes it. `found` names what was found, for the user.
     case apogeeSoftwareFound([String])
-    /// This project's Maestro app and/or its USB helper are running. The app quits Maestro and
-    /// stops the helper (one administrator prompt) and starts the helper again at exit.
+    /// This project's Maestro app and/or its USB helper are running. The user is asked to quit
+    /// Maestro; the app stops the helper (one administrator prompt) and starts it again at exit.
     case ownSoftwareRunning(maestroApp: Bool, helper: Bool)
 }
 
@@ -227,7 +229,8 @@ public protocol UpdaterBackend: AnyObject {
     /// Looks for other software that can hold the unit. Sends nothing to any unit.
     func preflight(_ completion: @escaping (PreflightResult) -> Void)
 
-    /// Quits Maestro and stops its USB helper. `false` when the user declined or it failed.
+    /// Stops Maestro's USB helper (Maestro itself has been quit by the user). `false` when the
+    /// user declined or it failed.
     func stopOwnSoftware(_ completion: @escaping (Bool) -> Void)
 
     /// Starts the USB helper again if `stopOwnSoftware` stopped it. Safe to call when it did not.
@@ -243,8 +246,13 @@ public protocol UpdaterBackend: AnyObject {
     func readUnit(_ unit: UnitRef, _ completion: @escaping (Result<UnitReport, ReadFailure>) -> Void)
 
     /// Runs the update of one unit. `force` is the confirmed "Force Updates".
+    /// `acceptOneWayModuleWrites` is true when the window showed, before the user confirmed, that a
+    /// module write is one-way (`UnitNote.moduleWriteIsOneWay`); without it a module write is refused.
     /// Events arrive in order and end with exactly one `.finished`.
-    func startUpdate(unit: UnitRef, force: Bool, events: @escaping (UpdateEvent) -> Void)
+    func startUpdate(unit: UnitRef, force: Bool, acceptOneWayModuleWrites: Bool, events: @escaping (UpdateEvent) -> Void)
+
+    /// Receives the engine's log lines as they are written, in order, in batches. Set by the app.
+    var logHandler: (([String]) -> Void)? { get set }
 
     /// Whether the app may quit right now.
     var quitPermission: QuitPermission { get }

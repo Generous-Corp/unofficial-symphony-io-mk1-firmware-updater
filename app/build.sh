@@ -7,7 +7,12 @@
 #   ./build.sh release    release configuration:
 #                         build/release/Symphony IO Firmware Updater.app
 #                         compiled without DEMO: no DemoBackend, no snapshot or self-check code,
-#                         no options; until the engine exists it shows "not connected"
+#                         no options
+#
+# Both link the engine (../engine, real USB transport, no simulator) and carry Apogee's 19
+# firmware images and UpdateVersionsList.plist in Contents/Resources/Firmware, copied from
+# config.sh's FIRMWARE_IMAGES_DIR and checked against the engine's sha256 table.
+# Without --demo both run the engine against a real unit. arm64 only.
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./config.sh
@@ -47,10 +52,28 @@ else
   cp AppIcon.icns "$APP_DIR/Contents/Resources/MaestroIcon.icns"
 fi
 
-# 2. The app.
+# 2. The engine, as a static library with the real transport and no simulator.
+Tools/build-engine.sh app "$PWD/$WORK_DIR/engine"
+
+# 3. The firmware images: only the files of the engine's table, each checked against it.
+clang++ -std=c++17 -O2 -target "$TARGET" -I../engine -I../sim Tools/verify-images.cpp ../engine/images.cpp ../sim/sha256.cpp \
+  -o "$WORK_DIR/verify-images"
+FIRMWARE_OUT="$APP_DIR/Contents/Resources/Firmware"
+mkdir -p "$FIRMWARE_OUT"
+for file in "$FIRMWARE_OUT"/*(N); do rm -f "$file"; done
+"$WORK_DIR/verify-images" --list | while IFS= read -r name; do
+  if [[ "$name" == UpdateVersionsList.plist ]]; then source_file="$FIRMWARE_VERSIONS_LIST"; else source_file="$FIRMWARE_IMAGES_DIR/$name"; fi
+  [[ -f "$source_file" ]] || { echo "build.sh: missing $source_file" >&2; exit 1; }
+  cp "$source_file" "$FIRMWARE_OUT/$name"
+done
+"$WORK_DIR/verify-images" "$FIRMWARE_OUT" >/dev/null || { echo "build.sh: the firmware images failed the check" >&2; exit 1; }
+
+# 4. The app.
 swiftc -O -module-cache-path "$WORK_DIR/module-cache" -target "$TARGET" -swift-version 5 \
   -module-name SymphonyFirmwareUpdater $FLAGS \
-  Sources/Core/*.swift Sources/App/*.swift \
+  -import-objc-header ../engine/app_facade.h \
+  Sources/Core/*.swift Sources/Engine/*.swift Sources/App/*.swift \
+  "$WORK_DIR/engine/libsymfw-app.a" -lc++ -framework IOKit -framework CoreFoundation \
   -o "$APP_DIR/Contents/MacOS/$EXECUTABLE"
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
@@ -77,4 +100,4 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null
 
-echo "Built $APP_DIR ($CONFIGURATION, $(lipo -archs "$APP_DIR/Contents/MacOS/$EXECUTABLE"), version $APP_VERSION ($APP_BUILD), icon $APP_ICON)"
+echo "Built $APP_DIR ($CONFIGURATION, $(lipo -archs "$APP_DIR/Contents/MacOS/$EXECUTABLE"), version $APP_VERSION ($APP_BUILD), icon $APP_ICON, $(ls "$FIRMWARE_OUT" | wc -l | tr -d ' ') firmware files verified)"

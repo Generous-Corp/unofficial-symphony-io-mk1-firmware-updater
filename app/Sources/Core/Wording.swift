@@ -20,6 +20,8 @@ public enum StatusKey: Equatable, Sendable {
     case updating(UpdateSection, moduleType: ModuleType?)
     case complete
     case restartingHelper
+    /// Text from the engine for the person at the unit.
+    case instruction(String)
 }
 
 public enum AlertKind: Equatable, Sendable {
@@ -129,7 +131,7 @@ public struct Wording: Sendable {
         case .apogeeFound:
             return "Apogee software is running."
         case .stoppingOwnSoftware:
-            return classic ? "Quitting Maestro and stopping its USB helper..." : "Quitting Maestro and stopping its USB helper\u{2026}"
+            return classic ? "Stopping the Maestro USB helper..." : "Stopping the Maestro USB helper\u{2026}"
         case .upToDate:
             return classic ? "All Firmware Up to Date." : "All firmware is up to date."
         case .pressUpdate:
@@ -154,6 +156,8 @@ public struct Wording: Sendable {
             return classic ? "Update Complete!!" : "Update complete. Checking the unit\u{2026}"
         case .restartingHelper:
             return classic ? "Starting the Maestro USB helper again..." : "Starting the Maestro USB helper again\u{2026}"
+        case .instruction(let text):
+            return text
         }
     }
 
@@ -174,8 +178,8 @@ public struct Wording: Sendable {
                 : "\(which) 512-byte-page memory (marked b), so the Safe firmware set is used for the whole unit."
         case .moduleWriteIsOneWay:
             return classic
-                ? "A module's previous firmware cannot be put back once it is written."
-                : "A module's previous firmware cannot be put back once the new one is written."
+                ? "A module's present firmware cannot be read back from the unit, so it cannot be put back once the new one is written."
+                : "A module's present firmware cannot be read back from the unit, so it cannot be put back once the new one is written."
         }
     }
 
@@ -208,7 +212,7 @@ public struct Wording: Sendable {
                 buttons = ["OK", "Cancel"]
             } else {
                 title = "Before you start"
-                message = "Quit Logic, Audio MIDI Setup and any other audio software. If Maestro is open, the updater closes it for you.\n\nConnect each Symphony I/O to a USB port on this Mac and switch it on."
+                message = "Quit Maestro, Logic, Audio MIDI Setup and any other audio software.\n\nConnect the Symphony I/O to this Mac with a USB cable, directly (not through a hub), and switch it on. This works whichever connection, USB or ThunderBridge, you normally use for audio."
                 buttons = ["Continue", "Cancel"]
             }
         case .apogeeSoftware(let found):
@@ -216,25 +220,21 @@ public struct Wording: Sendable {
             message = "Found \(list(found)). It can hold the Symphony I/O during an update.\n\nQuit or remove it yourself, then choose Check Again. This updater never stops or changes Apogee's software."
             buttons = ["Check Again", "Quit"]
         case .ownSoftware(let maestroApp, let helper, let simulated):
-            let action: String
-            switch (maestroApp, helper) {
-            case (true, false):
+            var text: String
+            if maestroApp {
                 title = "Maestro is running"
-                action = "The updater will quit Maestro"
-            case (false, _):
+                text = "Quit Maestro, then choose Check Again. Nothing else may talk to the unit during the update."
+                if helper {
+                    text += " After that the updater stops the Maestro USB helper: macOS asks for an administrator password once, and the helper is started again when the updater quits."
+                }
+                buttons = ["Check Again", "Quit"]
+            } else {
                 title = "The Maestro USB helper is running"
-                action = "The updater will stop the Maestro USB helper"
-            case (true, true):
-                title = "Maestro is running"
-                action = "The updater will quit Maestro and stop its USB helper"
-            }
-            var text = "\(action) so that nothing else talks to the unit during the update."
-            if helper || !maestroApp {
-                text += " macOS asks for an administrator password once. The helper is started again when the updater quits."
+                text = "The updater will stop the Maestro USB helper so that nothing else talks to the unit during the update. macOS asks for an administrator password once. The helper is started again when the updater quits."
+                buttons = ["Continue", "Quit"]
             }
             if simulated { text += "\n\nDemo: nothing is stopped and no password is asked." }
             message = text
-            buttons = ["Continue", "Quit"]
         case .notFound:
             if classic {
                 title = "Could not find a Symphony I/O connected."

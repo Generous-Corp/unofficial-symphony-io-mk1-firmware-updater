@@ -1038,6 +1038,7 @@ void Engine::download(const ImageSpec& image, const Bytes& bytes, Target target)
     fail(Where::Block0, "GETSTATUS after block 0 answered " + (x.io == Io::Ok ? hexBytes(x.data) : std::string(ioText(x))) +
                             " where 00 00 00 00 05 00 was expected.");
   }
+  if (opt_.downloadProgress) opt_.downloadProgress(1, dl_.blocksTotal);
   note('N', "block-0 DNLOAD returned after " + std::to_string(d0ReturnedUs) +
                  " us; first GETSTATUS answered after " + std::to_string(firstStatusAnsweredUs) +
                  " us (erase timing measurement)");
@@ -1049,6 +1050,7 @@ void Engine::download(const ImageSpec& image, const Bytes& bytes, Target target)
       fail(Where::MidDownload, "Block " + std::to_string(n) + " of " + std::to_string(dl_.blocksTotal) +
                                    " failed (" + ioText(x) + "); it is not resent and the zero-length block is not sent.");
     status(Where::MidDownload, 5, "block " + std::to_string(n));
+    if (opt_.downloadProgress) opt_.downloadProgress(n + 1, dl_.blocksTotal);
   }
   // DN: only when size % 64 != 0; not padded (A:1143-1152).
   if (rem) {
@@ -1058,6 +1060,7 @@ void Engine::download(const ImageSpec& image, const Bytes& bytes, Target target)
       fail(Where::MidDownload, "The remainder block " + std::to_string(N) + " (" + std::to_string(rem) + " bytes) failed (" +
                                    ioText(x) + ").");
     status(Where::MidDownload, 5, "the remainder block");
+    if (opt_.downloadProgress) opt_.downloadProgress(dl_.blocksTotal, dl_.blocksTotal);
   }
   // DZ: block number N + 1 in every case (A:1155-1156).
   Setup dz = setup(0x21, 1, uint16_t(N + 1), 0, 0);
@@ -1375,6 +1378,7 @@ SectionResult Engine::runSection(const ImageSpec& image, Target target, uint32_t
   s.endId = endId;
   s.outcome = SectionResult::Outcome::Failed;
   state("section start: " + label + " (" + image.file + " to the " + toString(target) + ")");
+  if (opt_.sectionWrite) opt_.sectionWrite(label, target, image.file);
   requireImages({&image});
   const Bytes* bytes = nullptr;
   std::string e;
@@ -1875,6 +1879,7 @@ FlowResult Engine::update(bool force) {
       s.note = why;
       decision("skip " + label, why);
       r.sections.push_back(s);
+      if (opt_.sectionDone) opt_.sectionDone(s, reads_);
     };
 
     uint32_t running = isUpdate(unit_) ? 0 : imageIdOfPid(unit_.pid);
@@ -1896,6 +1901,7 @@ FlowResult Engine::update(bool force) {
       bool symphonyNext = x.image->headerId == 6 && at + 1 < order.size() && order[at + 1].endId == 1 &&
                           order[at + 1].image->headerId == 1;
       r.sections.push_back(runSection(*x.image, Target::Xmos, x.endId, r, label, symphonyNext));
+      if (opt_.sectionDone) opt_.sectionDone(r.sections.back(), reads_);
       xmosDone_++;
       xmosLeft_--;
     }
@@ -1913,6 +1919,7 @@ FlowResult Engine::update(bool force) {
       fail(Where::Refusal, "The main FPGA section cannot be decided: " + fresh.mainReason + ".");
     if (mainMark == Mark::Yes) {
       r.sections.push_back(runSection(*fresh.mainImage, Target::MainFpga, 0, r, "Updating Main FPGA..."));
+      if (opt_.sectionDone) opt_.sectionDone(r.sections.back(), reads_);
     } else {
       skipped("Updating Main FPGA...", fresh.mainImage->file, Target::MainFpga, "not marked Yes: " + fresh.mainReason);
     }
@@ -1940,8 +1947,13 @@ FlowResult Engine::update(bool force) {
         fail(Where::Refusal, std::string("The image chosen for the ") + (i ? "secondary" : "primary") + " module at the start (" +
                                  (then.image ? then.image->file : "none") + ") is not the one the rule gives now (" +
                                  (now.image ? now.image->file : "none") + ").");
+      if (!opt_.moduleWritesAccepted)
+        fail(Where::Refusal, std::string("The write of ") + now.image->file + " to the " + (i ? "secondary" : "primary") +
+                                 " module was refused: a module write is one-way (the module's present image cannot be "
+                                 "read out or put back) and it was not accepted before the update started.");
       note('N', "this write is one-way: nothing can be read out of the unit, so the module's present image cannot be put back");
       r.sections.push_back(runSection(*now.image, i ? Target::Slot2 : Target::Slot1, 0, r, label));
+      if (opt_.sectionDone) opt_.sectionDone(r.sections.back(), reads_);
     }
 
     progress("Update Complete!!");

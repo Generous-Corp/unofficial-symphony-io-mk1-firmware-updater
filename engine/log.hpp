@@ -18,6 +18,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -54,8 +55,15 @@ class Log {
 
   uint64_t requests() const { return seq_; }
 
+  // Optional: receives every complete line as it is written to the file (the
+  // app's live log). Called on the thread that writes the log. A request line
+  // is passed once its reply part has been written. The file is unchanged.
+  void setSink(std::function<void(const std::string&)> sink) { sink_ = std::move(sink); }
+
  private:
   void put(const std::string& s, bool newline);
+  std::function<void(const std::string&)> sink_;
+  std::string pending_;
   FILE* file_ = nullptr;
   std::string path_;
   uint64_t seq_ = 0;

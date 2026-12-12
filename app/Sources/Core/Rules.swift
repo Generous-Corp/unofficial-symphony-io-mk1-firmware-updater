@@ -92,13 +92,14 @@ public enum VersionRules {
     ///   written whatever they read; modules are still written only when they differ.
     public static func report(unit: UnitRef, facts: UnitFacts, forced: Bool = false) -> UnitReport {
         guard let firmware = facts.firmware else {
-            // Update mode: nothing readable, all firmware images are written, the rest is decided afterwards.
+            // Update mode: nothing readable, all firmware images are written, the rest is decided
+            // afterwards; a module may be written then, so the one-way note is shown now.
             return UnitReport(unit: unit, rows: [
                 VersionRow(component: .firmware, current: "NA", updater: firmwareTarget.text, decision: .needsUpdate),
                 VersionRow(component: .mainFPGA, current: "NA", updater: "TBD", decision: .decidedLater),
                 VersionRow(component: .module1, current: "NA", updater: "NA", decision: .decidedLater, moduleType: nil),
                 VersionRow(component: .module2, current: "NA", updater: "NA", decision: .decidedLater, moduleType: nil),
-            ])
+            ], notes: [.moduleWriteIsOneWay])
         }
 
         let firmwareDiffers = firmware != firmwareTarget || forced
@@ -113,7 +114,9 @@ public enum VersionRules {
                 rows.append(VersionRow(component: component, current: "TBD", updater: "TBD", decision: .decidedLater,
                                        moduleType: slot.type == .none ? nil : slot.type))
             }
-            return UnitReport(unit: unit, rows: rows)
+            // A module with an image may be written once it is decided: say so before Update.
+            let moduleMayBeWritten = facts.slots.prefix(2).contains { $0.type.hasImage }
+            return UnitReport(unit: unit, rows: rows, notes: moduleMayBeWritten ? [.moduleWriteIsOneWay] : [])
         }
 
         let safe = usesSafeImages(facts)

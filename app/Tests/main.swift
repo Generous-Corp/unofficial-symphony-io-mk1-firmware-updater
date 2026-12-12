@@ -262,7 +262,7 @@ each("L: launch alert") { style, classic in
         equal(alert?.buttons, ["OK", "Cancel"])
     } else {
         equal(alert?.title, "Before you start")
-        equal(alert?.message, "Quit Logic, Audio MIDI Setup and any other audio software. If Maestro is open, the updater closes it for you.\n\nConnect each Symphony I/O to a USB port on this Mac and switch it on.")
+        equal(alert?.message, "Quit Maestro, Logic, Audio MIDI Setup and any other audio software.\n\nConnect the Symphony I/O to this Mac with a USB cable, directly (not through a hub), and switch it on. This works whichever connection, USB or ThunderBridge, you normally use for audio.")
         equal(alert?.buttons, ["Continue", "Cancel"])
     }
     check(rig.view.leftButton == nil && rig.view.rightButton == nil, "no buttons before a unit is found")
@@ -328,9 +328,8 @@ each("L -> P -> D -> S -> S2 on the owner's unit") { style, classic in
     check(rig.view.pickerVisible && rig.view.pickerEnabled)
     check(!rig.view.progressVisible)
     equal(rig.view.percentText, "")
-    equal(rig.view.notes, [classic
-        ? "A module's previous firmware cannot be put back once it is written."
-        : "A module's previous firmware cannot be put back once the new one is written."])
+    equal(rig.view.notes, ["A module's present firmware cannot be read back from the unit, so it cannot be put back once the new one is written."])
+    _ = classic
     equal(rig.backend?.identifyLog ?? [], ["demo-location-1 on"])
     check(rig.view.alert == nil)
 }
@@ -928,26 +927,34 @@ each("apogee-software-running -> Quit") { style, _ in
 
 // MARK: Our own Maestro
 
-each("maestro-running: quit Maestro, stop the helper, start it again at the end") { style, classic in
+each("maestro-running: the user quits Maestro, the helper is stopped and started again at the end") { style, classic in
     let rig = Rig(.maestroRunning, style)
     rig.model.start()
     rig.model.answerAlert(0)
     rig.runToAlert()
     equal(rig.view.phase, .preflight)
     equal(rig.view.alert?.title, "Maestro is running")
-    equal(rig.view.alert?.message, "The updater will quit Maestro and stop its USB helper so that nothing else talks to the unit during the update. macOS asks for an administrator password once. The helper is started again when the updater quits.\n\nDemo: nothing is stopped and no password is asked.")
-    equal(rig.view.alert?.buttons, ["Continue", "Quit"])
+    equal(rig.view.alert?.message, "Quit Maestro, then choose Check Again. Nothing else may talk to the unit during the update. After that the updater stops the Maestro USB helper: macOS asks for an administrator password once, and the helper is started again when the updater quits.\n\nDemo: nothing is stopped and no password is asked.")
+    equal(rig.view.alert?.buttons, ["Check Again", "Quit"])
     equal(rig.backend?.ownSoftwareLog ?? [], [], "nothing before the user agrees")
+    // The user quits Maestro and checks again: only the helper is left.
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: the user quit Maestro"], "the updater quit nothing itself")
+    equal(rig.view.alert?.title, "The Maestro USB helper is running")
+    equal(rig.view.alert?.message, "The updater will stop the Maestro USB helper so that nothing else talks to the unit during the update. macOS asks for an administrator password once. The helper is started again when the updater quits.\n\nDemo: nothing is stopped and no password is asked.")
+    equal(rig.view.alert?.buttons, ["Continue", "Quit"])
     rig.model.answerAlert(0)
     equal(rig.view.phase, .preflight)
-    equal(rig.view.status, classic ? "Quitting Maestro and stopping its USB helper..." : "Quitting Maestro and stopping its USB helper\u{2026}")
-    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: administrator prompt"], "one prompt")
+    equal(rig.view.status, classic ? "Stopping the Maestro USB helper..." : "Stopping the Maestro USB helper\u{2026}")
+    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: the user quit Maestro", "simulated: administrator prompt"], "one prompt")
     rig.clock.run(until: { rig.settled })
     equal(rig.view.phase, .updateAvailable)
-    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: administrator prompt", "simulated: quit Maestro", "simulated: stop USB helper"])
+    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: the user quit Maestro", "simulated: administrator prompt", "simulated: stop USB helper"])
     equal(rig.rows(), [["1.6.48", "1.6.48"], ["73", "73"], ["33", "33"], ["6", "F"]])
 
     rig.model.pressRightButton()
+    equal(rig.backend?.lastAcceptOneWay, true, "the one-way note was on screen when Update was pressed")
     rig.runToAlert()
     rig.model.answerAlert(1)
     equal(rig.view.phase, .exit)
@@ -962,11 +969,18 @@ each("maestro-running: quit Maestro, stop the helper, start it again at the end"
     check(rig.model.terminated)
 }
 
-each("maestro-running: Cancel still starts the helper again") { style, _ in
-    let rig = Rig(.maestroRunning, style)
+/// Start, accept the launch alert, check again after quitting Maestro, accept stopping the helper.
+func throughOwnSoftware(_ rig: Rig) {
     rig.model.start()
     rig.model.answerAlert(0)
     rig.runToAlert()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+}
+
+each("maestro-running: Cancel still starts the helper again") { style, _ in
+    let rig = Rig(.maestroRunning, style)
+    throughOwnSoftware(rig)
     rig.model.answerAlert(0)
     rig.clock.run(until: { rig.settled })
     rig.model.pressLeftButton()
@@ -979,7 +993,7 @@ each("maestro-running: Cancel still starts the helper again") { style, _ in
 }
 
 each("maestro-running: declining leaves everything alone") { style, _ in
-    // Quit on the alert.
+    // Quit on the first alert.
     var rig = Rig(.maestroRunning, style)
     rig.model.start()
     rig.model.answerAlert(0)
@@ -987,16 +1001,20 @@ each("maestro-running: declining leaves everything alone") { style, _ in
     rig.model.answerAlert(1)
     check(rig.model.terminated)
     equal(rig.backend?.ownSoftwareLog ?? [], [])
+    // Quit on the helper alert.
+    rig = Rig(.maestroRunning, style)
+    throughOwnSoftware(rig)
+    rig.model.answerAlert(1)
+    check(rig.model.terminated)
+    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: the user quit Maestro"], "the helper was not touched")
     // The administrator step fails or is declined.
     rig = Rig(.maestroRunning, style)
     rig.backend?.declineOwnSoftwareStop = true
-    rig.model.start()
-    rig.model.answerAlert(0)
-    rig.runToAlert()
+    throughOwnSoftware(rig)
     rig.model.answerAlert(0)
     rig.clock.run(until: { rig.model.terminated })
     check(rig.model.terminated)
-    equal(rig.backend?.ownSoftwareLog ?? [], [])
+    equal(rig.backend?.ownSoftwareLog ?? [], ["simulated: the user quit Maestro"], "the helper was not touched")
     equal(rig.backend?.identifyLog ?? [], [], "no unit was looked for")
 }
 
@@ -1065,10 +1083,12 @@ test("no text mentions Apogee's installer") {
         }
     }
     equal(Wording(.modern).alert(.ownSoftware(maestroApp: true, helper: true, simulated: false)).message,
-          "The updater will quit Maestro and stop its USB helper so that nothing else talks to the unit during the update. macOS asks for an administrator password once. The helper is started again when the updater quits.")
+          "Quit Maestro, then choose Check Again. Nothing else may talk to the unit during the update. After that the updater stops the Maestro USB helper: macOS asks for an administrator password once, and the helper is started again when the updater quits.")
     equal(Wording(.modern).alert(.ownSoftware(maestroApp: false, helper: true, simulated: false)).title, "The Maestro USB helper is running")
+    equal(Wording(.modern).alert(.ownSoftware(maestroApp: false, helper: true, simulated: false)).message,
+          "The updater will stop the Maestro USB helper so that nothing else talks to the unit during the update. macOS asks for an administrator password once. The helper is started again when the updater quits.")
     equal(Wording(.modern).alert(.ownSoftware(maestroApp: true, helper: false, simulated: false)).message,
-          "The updater will quit Maestro so that nothing else talks to the unit during the update.")
+          "Quit Maestro, then choose Check Again. Nothing else may talk to the unit during the update.")
 }
 
 // MARK: Appearance setting

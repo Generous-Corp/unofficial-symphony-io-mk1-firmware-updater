@@ -82,6 +82,14 @@ void Log::put(const std::string& s, bool newline) {
   if (newline) std::fputc('\n', file_);
   std::fflush(file_);
   midLine_ = !newline;
+  if (sink_) {
+    pending_ += s;
+    if (newline) {
+      std::string line;
+      line.swap(pending_);
+      sink_(line);
+    }
+  }
 }
 
 void Log::header(const std::string& key, const std::string& value) {

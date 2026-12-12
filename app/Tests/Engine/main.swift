@@ -1,0 +1,446 @@
+import Foundation
+
+// End-to-end tests of EngineBackend: the window's model, the backend and the real engine
+// (engine/, through engine/app_facade.h), against the engine's SIMULATED unit (sim/). This
+// binary links engine/real_transport_absent.cpp and no IOKit (tests.sh checks), so it cannot
+// reach a USB device. The administrator step and the power assertion are replaced by recorders.
+//
+//   updater-engine-tests <firmware-dir> <work-dir>
+
+// MARK: Harness
+
+var checks = 0
+var failures = 0
+var testsRun = 0
+var failedTests: [String] = []
+var currentTest = ""
+var currentTestFailed = false
+
+func check(_ condition: @autoclosure () -> Bool, _ message: @autoclosure () -> String = "", line: Int = #line) {
+    checks += 1
+    if !condition() {
+        failures += 1
+        currentTestFailed = true
+        print("  FAIL \(currentTest) (line \(line)): \(message())")
+    }
+}
+
+func equal<T: Equatable>(_ actual: T, _ expected: T, _ what: String = "", line: Int = #line) {
+    check(actual == expected, "\(what.isEmpty ? "" : what + ": ")got \(actual), expected \(expected)", line: line)
+}
+
+func test(_ name: String, _ body: () -> Void) {
+    currentTest = name
+    currentTestFailed = false
+    testsRun += 1
+    body()
+    print("\(currentTestFailed ? "FAIL" : "ok  ") \(name)")
+    if currentTestFailed { failedTests.append(name) }
+}
+
+guard CommandLine.arguments.count == 3 else {
+    print("usage: updater-engine-tests <firmware-dir> <work-dir>")
+    exit(2)
+}
+let firmwareDir = CommandLine.arguments[1]
+let workDir = CommandLine.arguments[2]
+try? FileManager.default.createDirectory(atPath: workDir, withIntermediateDirectories: true)
+check(symfw_real_transport_linked() == 0, "this test binary must not contain the real transport")
+
+// MARK: Recorders for the privileged parts
+
+final class MockOwnSoftware: OwnSoftwareControl {
+    var current: OwnSoftwareState
+    /// What happened, in order: "state", "administrator prompt: stop helper", "restart helper".
+    private(set) var calls: [String] = []
+    var stopResult: OwnSoftwareStopResult = .stopped
+    init(_ state: OwnSoftwareState = OwnSoftwareState()) { current = state }
+
+    func state() -> OwnSoftwareState { current }
+    func stopHelper() -> OwnSoftwareStopResult {
+        calls.append("administrator prompt: stop helper")
+        if stopResult == .stopped { current.helperLoaded = false; current.helperRunning = false }
+        return stopResult
+    }
+    func requestHelperRestart() {
+        calls.append("restart helper")
+        current.helperLoaded = true
+        current.helperRunning = true
+    }
+    func waitForHelper(running: Bool, timeout: Double) -> Bool { current.helperRunning == running }
+    var prompts: Int { calls.filter { $0.hasPrefix("administrator prompt") }.count }
+    var restarts: Int { calls.filter { $0 == "restart helper" }.count }
+}
+
+final class RecordingKeepAwake: KeepAwake {
+    private let lock = NSLock()
+    private var _calls: [Bool] = []
+    var calls: [Bool] { lock.lock(); defer { lock.unlock() }; return _calls }
+    func hold(_ on: Bool) -> String? {
+        lock.lock(); _calls.append(on); lock.unlock()
+        return nil
+    }
+}
+
+// MARK: Rig
+
+/// The owner's unit (SPEC F): Symphony mode, 1.6.48, main FPGA 73, slot 1 8x8 AES/Optical rev 3 at
+/// 33, slot 2 AD16 at version 6.
+let ownerUnit = "# the owner's unit\nslot1 = analogaes:3:optionfpga_p3.bin\nslot2 = ad16:1:synthetic:6\n"
+
+var rigCounter = 0
+
+final class SessionHolder { var session: OpaquePointer? }
+
+final class EngineRig {
+    let clock = ManualScheduler()
+    let own: MockOwnSoftware
+    let awake: RecordingKeepAwake
+    let backend: EngineBackend
+    let model: UpdaterModel
+    let logPath: String
+    var logLines: [String] = []
+    var terminations = 0
+    var statuses: [String] = []
+    var events: [String] = []
+    /// Called for every log line as it arrives (inline: while the engine runs).
+    var onLogLine: ((String) -> Void)?
+
+    init(_ config: String, own: OwnSoftwareState = OwnSoftwareState(), executor: EngineExecutor = InlineEngineExecutor()) {
+        rigCounter += 1
+        let path = "\(workDir)/rig-\(rigCounter).log"
+        try? FileManager.default.removeItem(atPath: path)
+        logPath = path
+        let ownMock = MockOwnSoftware(own)
+        self.own = ownMock
+        let awakeRecorder = RecordingKeepAwake()
+        awake = awakeRecorder
+        let made = SessionHolder()
+        sessionHolder = made
+        let engineBackend = EngineBackend(executor: executor, ownSoftware: ownMock, keepAwake: awakeRecorder) { callbacks in
+            var error: UnsafeMutablePointer<CChar>?
+            guard let s = symfw_session_new_sim(config, firmwareDir, path, callbacks, &error) else {
+                let text = error.map { String(cString: $0) } ?? "?"
+                symfw_string_free(error)
+                return .failure(EngineSessionError(text))
+            }
+            made.session = s
+            return .success(s)
+        }
+        backend = engineBackend
+        model = UpdaterModel(backend: engineBackend, style: .modern, scheduler: clock)
+        model.onTerminate = { [unowned self] in self.terminations += 1 }
+        model.onChange = { [unowned self] in
+            if self.statuses.last != self.model.view.status { self.statuses.append(self.model.view.status) }
+        }
+        backend.logHandler = { [unowned self] lines in
+            for line in lines {
+                self.logLines.append(line)
+                self.onLogLine?(line)
+            }
+        }
+    }
+
+    private let sessionHolder: SessionHolder
+
+    var view: ViewState { model.view }
+    var settled: Bool { view.alert != nil || view.phase == .upToDate || view.phase == .updateAvailable || model.terminated }
+
+    /// The simulated unit's state as text (engine/sim_transport.cpp describeSimUnit).
+    func simReport() -> String {
+        guard let s = sessionHolder.session, let text = symfw_sim_report(s) else { return "" }
+        defer { symfw_string_free(text) }
+        return String(cString: text)
+    }
+
+    func simValue(_ key: String) -> String? {
+        for line in simReport().split(separator: "\n") where line.hasPrefix(key + ": ") {
+            return String(line.dropFirst(key.count + 2))
+        }
+        return nil
+    }
+
+    @discardableResult
+    func toUnit() -> EngineRig {
+        model.start()
+        model.answerAlert(0)
+        clock.run(until: { self.settled })
+        return self
+    }
+
+    func runToAlert() { clock.run(until: { self.view.alert != nil || self.model.terminated }) }
+    func rows() -> [[String]] { view.rows.map { [$0.current, $0.updater] } }
+    func decisions() -> [RowDecision?] { view.rows.map(\.decision) }
+    func fileLog() -> String { (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? "" }
+}
+
+func pump(until condition: () -> Bool, seconds: Double) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !condition() && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    return condition()
+}
+
+let oneWayNote = "A module's present firmware cannot be read back from the unit, so it cannot be put back once the new one is written."
+
+// MARK: Discovery and reading
+
+test("owner's unit: preflight clear, one unit found, versions read through the engine") {
+    let rig = EngineRig(ownerUnit).toUnit()
+    equal(rig.view.phase, .updateAvailable)
+    equal(rig.view.unitTitles, ["Symphony I/O 1"])
+    equal(rig.rows(), [["1.6.48", "1.6.48"], ["73", "73"], ["33", "33"], ["6", "F"]])
+    equal(rig.decisions(), [.upToDate, .upToDate, .upToDate, .needsUpdate])
+    equal(rig.view.notes, [oneWayNote], "the window says the module write is one-way before Update")
+    equal(rig.view.rows.map(\.detail), ["", "", "8x8 AES/Optical", "AD16"])
+    // The engine's decision and the window's own rules agree for this unit.
+    let facts = UnitFacts(firmware: VersionRules.firmwareTarget, mainFPGA: 0x73, slots: [
+        SlotFacts(type: .analogAES, hardwareRevision: 3, fpgaVersion: 0x33), SlotFacts(type: .ad16, hardwareRevision: 1, fpgaVersion: 0x06)])
+    let unit = UnitRef(id: "x", ordinal: 1, mode: .symphony)
+    equal(VersionRules.report(unit: unit, facts: facts).rows.map { [$0.current, $0.updater] }, rig.rows(), "Rules.swift agrees with the engine")
+    // Nothing was written: no flash was erased.
+    equal(rig.simValue("slot2_block_erases"), "0")
+    equal(rig.own.calls, [], "the helper was not touched (it was not running)")
+    // The log file exists and the window received its lines as they were written.
+    let file = rig.fileLog()
+    check(file.contains("flow end: plan completed"), "plan in the log file")
+    check(rig.logLines.contains { $0.contains("flow end: plan completed") }, "plan in the live log")
+    let fileRequests = file.split(separator: "\n").filter { $0.hasPrefix("R ") }.count
+    equal(rig.logLines.filter { $0.hasPrefix("R ") }.count, fileRequests, "every request line reached the window")
+    check(fileRequests > 0, "the reads were sent to the simulated unit")
+    // Every flow that sends requests holds the Mac awake and releases it (SPEC D17).
+    check(!rig.awake.calls.isEmpty && rig.awake.calls.count % 2 == 0 && rig.awake.calls.last == false, "keep-awake balanced: \(rig.awake.calls)")
+}
+
+test("a unit in update mode: firmware written first, the rest decided later; the one-way note is shown") {
+    let rig = EngineRig("running = update\nrestore = 1\n" + ownerUnit).toUnit()
+    equal(rig.view.phase, .updateAvailable)
+    equal(rig.view.unitTitles, ["Symphony I/O 1 (update mode)"])
+    equal(rig.decisions(), [.needsUpdate, .decidedLater, .decidedLater, .decidedLater])
+    equal(rig.view.notes, [oneWayNote])
+}
+
+test("an up-to-date unit: Force Updates is offered; no module write is accepted for it") {
+    let rig = EngineRig("slot1 = analogaes:3:optionfpga_p3.bin\nslot2 = ad16:1:optionfpga_ad16.bin\n").toUnit()
+    equal(rig.view.phase, .upToDate)
+    equal(rig.rows(), [["1.6.48", "1.6.48"], ["73", "73"], ["33", "33"], ["F", "F"]])
+    equal(rig.view.notes, [])
+    equal(rig.view.leftButton?.title, "Force Updates")
+}
+
+// MARK: Update
+
+test("Update writes module 2 end to end; quit is refused during the write; the Mac is kept awake") {
+    let rig = EngineRig(ownerUnit).toUnit()
+    var refusedDuringWrite = false
+    var permissionDuringWrite: QuitPermission?
+    var permissionAfterWrite: QuitPermission?
+    rig.onLogLine = { line in
+        if line.contains("D17: the write begins") {
+            permissionDuringWrite = rig.backend.quitPermission
+            // Cmd-Q / the close button while the image is being written.
+            rig.model.requestQuit()
+            if case .quitRefused? = rig.view.alert?.kind { refusedDuringWrite = true }
+            check(!rig.model.terminated, "the app did not quit during the write")
+            rig.model.answerAlert(0)
+        }
+        if line.contains("D17: the write has ended") { permissionAfterWrite = rig.backend.quitPermission }
+    }
+    let awakeBefore = rig.awake.calls.count
+    rig.model.pressRightButton()
+    rig.runToAlert()
+    equal(permissionDuringWrite, .refusedWriteInProgress)
+    check(refusedDuringWrite, "the quit-refused alert was shown during the write")
+    equal(permissionAfterWrite, .allowed)
+    equal(rig.terminations, 0)
+    if case .success? = rig.view.alert?.kind {} else { check(false, "success expected, got \(String(describing: rig.view.alert))") }
+    equal(rig.rows(), [["1.6.48", "1.6.48"], ["73", "73"], ["33", "33"], ["F", "F"]], "versions read back after the write")
+    check(rig.statuses.contains("Updating Module 2 (AD16)\u{2026}"), "status named the module: \(rig.statuses)")
+    // The simulated unit: slot 2 erased and programmed and now at F; nothing else written.
+    check((Int(rig.simValue("slot2_page_programs") ?? "0") ?? 0) > 0, "slot 2 was programmed")
+    equal(rig.simValue("slot2_fpga_version"), "0F")
+    equal(rig.simValue("slot1_page_programs"), "0")
+    equal(rig.simValue("main_page_programs"), "0")
+    // (Entering update mode rewrites the boot-setting sector, selector 0 then restored: B.3.)
+    equal(rig.simValue("factory_intact"), "1")
+    equal(rig.simValue("xmos_version"), "01.06.48")
+    let file = rig.fileLog()
+    check(file.contains("module writes accepted as one-way"), "the user's acceptance is in the log")
+    check(file.contains("B.8 V2/V3: optionfpga_ad16.bin: verified"), "verified after the write")
+    check(file.contains("D17: the Mac is kept awake until this flow ends"), "kept awake")
+    let update = Array(rig.awake.calls.dropFirst(awakeBefore))
+    equal(update, [true, false], "the update held the Mac awake once and released it")
+    // Quitting now is allowed: no helper was stopped, so nothing to restart.
+    rig.model.answerAlert(1)
+    check(rig.model.terminated || rig.view.alert != nil)
+}
+
+test("a module write is refused by the engine when the window did not say it is one-way") {
+    let rig = EngineRig(ownerUnit).toUnit()
+    var finished: Result<UnitReport, UpdateFailure>?
+    var units: [UnitRef] = []
+    rig.backend.findUnits { units = $0 }
+    guard let unit = units.first else {
+        check(false, "a unit expected")
+        return
+    }
+    rig.backend.startUpdate(unit: unit, force: false, acceptOneWayModuleWrites: false) { event in
+        if case .finished(let result) = event { finished = result }
+    }
+    guard case .failure(let failure)? = finished else {
+        check(false, "a refusal expected, got \(String(describing: finished))")
+        return
+    }
+    check(failure.whatFailed.contains("one-way"), failure.whatFailed)
+    equal(failure.section, .secondaryIO)
+    equal(rig.simValue("slot2_block_erases"), "0", "nothing was erased")
+    equal(rig.simValue("slot2_fpga_version"), "06")
+}
+
+// MARK: Maestro's helper
+
+test("Maestro and its helper: the user quits Maestro, one prompt stops the helper, it is started again at quit") {
+    let rig = EngineRig(ownerUnit, own: OwnSoftwareState(maestroApp: true, helperLoaded: true, helperRunning: true))
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    equal(rig.view.alert?.title, "Maestro is running")
+    equal(rig.view.alert?.buttons, ["Check Again", "Quit"])
+    check(!(rig.view.alert?.message.contains("Demo") ?? true), "not a demo")
+    // Not quit yet: asked again.
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    equal(rig.view.alert?.title, "Maestro is running")
+    rig.own.current.maestroApp = false
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    equal(rig.view.alert?.title, "The Maestro USB helper is running")
+    equal(rig.own.calls, [], "nothing stopped before the user agrees")
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.settled })
+    equal(rig.view.phase, .updateAvailable)
+    equal(rig.own.calls, ["administrator prompt: stop helper"])
+    rig.model.pressRightButton()
+    rig.runToAlert()
+    if case .success? = rig.view.alert?.kind {} else { check(false, "success expected") }
+    rig.model.answerAlert(1)
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    equal(rig.own.calls, ["administrator prompt: stop helper", "restart helper"])
+    equal(rig.own.prompts, 1, "one administrator prompt in the whole run")
+}
+
+test("a failed module write still starts the helper again") {
+    // Block 100 of the module download fails (the unit stops answering it).
+    let config = ownerUnit + "fault = mode=update type=21 request=01 value=100 action=fail\n"
+    let rig = EngineRig(config, own: OwnSoftwareState(maestroApp: false, helperLoaded: true, helperRunning: true))
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.settled })
+    equal(rig.view.phase, .updateAvailable)
+    rig.model.pressRightButton()
+    rig.runToAlert()
+    guard case .failed(let failure)? = rig.view.alert?.kind else {
+        check(false, "failure expected, got \(String(describing: rig.view.alert))")
+        return
+    }
+    equal(failure.section, .secondaryIO)
+    check(failure.whatFailed.contains("Block 100"), failure.whatFailed)
+    check(!failure.unitCondition.isEmpty && !failure.nextStep.isEmpty, "three sentences")
+    equal(rig.backend.quitPermission, .allowed, "the write window closed with the stop")
+    check(rig.fileLog().contains("E t="), "the stop is in the log")
+    rig.model.answerAlert(1)
+    rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
+    equal(rig.own.calls, ["administrator prompt: stop helper", "restart helper"], "helper started again after the failure")
+}
+
+test("declining the administrator prompt touches nothing and looks for no unit") {
+    let rig = EngineRig(ownerUnit, own: OwnSoftwareState(maestroApp: false, helperLoaded: true, helperRunning: true))
+    rig.own.stopResult = .declined
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.model.terminated })
+    check(rig.model.terminated)
+    equal(rig.own.calls, ["administrator prompt: stop helper"])
+    check(!rig.fileLog().contains("flow start: plan"), "no unit was read")
+}
+
+test("Apogee's software is reported, never touched") {
+    let rig = EngineRig(ownerUnit + "holder = Apogee launchd job com.SymphonyIOUSBDaemon\n")
+    rig.model.start()
+    rig.model.answerAlert(0)
+    rig.runToAlert()
+    equal(rig.view.alert?.title, "Apogee software is running")
+    check(rig.view.alert?.message.contains("the background service com.SymphonyIOUSBDaemon") ?? false, rig.view.alert?.message ?? "")
+    equal(rig.own.calls, [])
+}
+
+test("classification of what can hold the unit") {
+    let apogee = [EngineHolder(what: "Apogee launchd job com.usbApogeeDaemon", detail: "/Library/LaunchDaemons/com.usbApogeeDaemon.plist"),
+                  EngineHolder(what: "Apogee launchd job com.ApogeePopup", detail: "/Library/LaunchAgents/com.ApogeePopup.plist"),
+                  EngineHolder(what: "running Apogee process SymphonyDaemon", detail: "process list")]
+    equal(EngineBackend.classify(holders: apogee, own: OwnSoftwareState()),
+          .apogeeSoftwareFound(["the background service com.usbApogeeDaemon", "the menu-bar item com.ApogeePopup", "the running program SymphonyDaemon"]))
+    let helper = EngineHolder(what: "running process MaestroVolumeProxy (Maestro: quit it first)", detail: "process list")
+    let app = EngineHolder(what: "running process Maestro (Maestro: quit it first)", detail: "process list")
+    equal(EngineBackend.classify(holders: [helper], own: OwnSoftwareState(helperLoaded: true, helperRunning: true)),
+          .ownSoftwareRunning(maestroApp: false, helper: true))
+    equal(EngineBackend.classify(holders: [helper, app], own: OwnSoftwareState(maestroApp: true, helperRunning: true)),
+          .ownSoftwareRunning(maestroApp: true, helper: true))
+    // Another app called Maestro (Apogee's has the same name) is reported, not treated as ours.
+    equal(EngineBackend.classify(holders: [app], own: OwnSoftwareState(otherMaestroApps: ["Maestro 2 (com.apogee.Maestro2)"])),
+          .apogeeSoftwareFound(["the running program Maestro", "the app Maestro 2 (com.apogee.Maestro2)"]))
+    equal(EngineBackend.classify(holders: [], own: OwnSoftwareState()), .clear)
+}
+
+test("the helper script: constant paths, one bootout and one bootstrap, bounded watcher, unsafe paths refused") {
+    guard let script = MaestroHelper.stopScript(pid: 4242, trigger: "/var/folders/ab/T/SymphonyFirmwareUpdater-4242.restart-helper") else {
+        check(false, "script expected")
+        return
+    }
+    equal(script.components(separatedBy: "launchctl bootout system/com.danielraffel.Maestro.volumeproxy").count - 1, 1)
+    equal(script.components(separatedBy: "launchctl bootstrap system /Library/LaunchDaemons/com.danielraffel.Maestro.volumeproxy.plist").count - 1, 1)
+    check(script.contains("kill -0 4242"), "watches this process")
+    check(script.contains("86400"), "the watcher ends after 24 hours at most")
+    check(!script.contains("\""), "no double quote (embedded in AppleScript)")
+    check(!script.lowercased().contains("apogee"), "nothing of Apogee's")
+    equal(MaestroHelper.stopScript(pid: 1, trigger: "/tmp/a b"), nil)
+    equal(MaestroHelper.stopScript(pid: 1, trigger: "/tmp/x';rm"), nil)
+    equal(MaestroHelper.stopScript(pid: 1, trigger: ""), nil)
+}
+
+// MARK: Threads
+
+test("on the background queue: update delivered on the main thread; quit outside a write leaves the helper to the watcher") {
+    let rig = EngineRig(ownerUnit, own: OwnSoftwareState(helperLoaded: true, helperRunning: true), executor: DispatchEngineExecutor())
+    rig.model.start()
+    rig.model.answerAlert(0)
+    check(pump(until: { rig.view.alert != nil }, seconds: 60), "helper alert")
+    rig.model.answerAlert(0)
+    check(pump(until: { rig.settled }, seconds: 120), "unit read on the background queue")
+    equal(rig.rows(), [["1.6.48", "1.6.48"], ["73", "73"], ["33", "33"], ["6", "F"]])
+    var mainThreadOnly = true
+    rig.model.onChange = { if !Thread.isMainThread { mainThreadOnly = false } }
+    rig.model.pressRightButton()
+    // Quit while the engine is entering update mode (no image is being written yet).
+    check(pump(until: { rig.logLines.contains { $0.contains("enter update mode sent") } }, seconds: 120), "the update started")
+    equal(rig.backend.quitPermission, .allowed)
+    rig.model.requestQuit()
+    check(pump(until: { rig.model.terminated }, seconds: 30), "the app quits")
+    equal(rig.own.restarts, 0, "the helper is not started while the engine still talks to the unit")
+    check(pump(until: { rig.logLines.contains { $0.contains("started when the updater has quit") } }, seconds: 5), "said why")
+    check(mainThreadOnly, "the window was only changed on the main thread")
+    // Let the abandoned flow finish before the next test (here it runs to its end; in the app the
+    // process ends and the root watcher starts the helper).
+    _ = pump(until: { rig.fileLog().contains("flow end: update") }, seconds: 300)
+}
+
+print("\(testsRun) tests, \(checks) checks, \(failures) failed")
+if failures > 0 {
+    print("FAILED: \(failedTests.joined(separator: "; "))")
+    exit(1)
+}

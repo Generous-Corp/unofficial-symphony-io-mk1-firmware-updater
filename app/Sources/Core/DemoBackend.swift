@@ -65,6 +65,9 @@ public final class DemoBackend: UpdaterBackend {
     private var units: [DemoUnit]
     private var apogeeFindingsLeft: Int
     private var ownSoftwareRunning: Bool
+    /// The demo's Maestro app: running until the user is asked to quit it (the next check finds it gone).
+    private var maestroAppRunning = false
+    private var maestroQuitRequested = false
     private var secondaryFailuresLeft: Int
     private var runToken = 0
     private var writing = false
@@ -134,6 +137,7 @@ public final class DemoBackend: UpdaterBackend {
         case .maestroRunning:
             units = [unit(1, owner)]
             ownSoftwareRunning = true
+            maestroAppRunning = true
         }
     }
 
@@ -157,7 +161,13 @@ public final class DemoBackend: UpdaterBackend {
                 apogeeFindingsLeft -= 1
                 completion(.apogeeSoftwareFound(DemoBackend.apogeeFindings))
             } else if ownSoftwareRunning {
-                completion(.ownSoftwareRunning(maestroApp: true, helper: true))
+                // The person quits Maestro when the alert asks them to; the next check finds it gone.
+                if maestroAppRunning, maestroQuitRequested {
+                    maestroAppRunning = false
+                    ownSoftwareLog.append("simulated: the user quit Maestro")
+                }
+                if maestroAppRunning { maestroQuitRequested = true }
+                completion(.ownSoftwareRunning(maestroApp: maestroAppRunning, helper: true))
             } else {
                 completion(.clear)
             }
@@ -171,7 +181,6 @@ public final class DemoBackend: UpdaterBackend {
         }
         ownSoftwareLog.append("simulated: administrator prompt")
         wait(Timing.stopOwnSoftware) { [self] in
-            ownSoftwareLog.append("simulated: quit Maestro")
             ownSoftwareLog.append("simulated: stop USB helper")
             ownSoftwareRunning = false
             completion(true)
@@ -220,7 +229,12 @@ public final class DemoBackend: UpdaterBackend {
         writing = false
     }
 
-    public func startUpdate(unit: UnitRef, force: Bool, events: @escaping (UpdateEvent) -> Void) {
+    public var logHandler: (([String]) -> Void)?
+    /// What the last `startUpdate` was given, for the tests.
+    public private(set) var lastAcceptOneWay: Bool?
+
+    public func startUpdate(unit: UnitRef, force: Bool, acceptOneWayModuleWrites: Bool, events: @escaping (UpdateEvent) -> Void) {
+        lastAcceptOneWay = acceptOneWayModuleWrites
         runToken += 1
         let token = runToken
         guard let unitIndex = units.firstIndex(where: { $0.ref.id == unit.id }) else {

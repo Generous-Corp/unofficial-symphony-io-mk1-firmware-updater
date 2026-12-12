@@ -138,6 +138,22 @@ struct EngineOptions {
   // The text returned is written to the log (for example "a request to quit
   // was refused"); it may be empty.
   std::function<std::string(bool inside)> writeWindow;
+
+  // Hooks for a program that shows progress (the app). Each is optional and
+  // only observes: none is consulted for a decision and none sends anything.
+  // sectionWrite: a section of update() whose image is to be written begins
+  // (the checks before the write follow; a refusal still stops it).
+  std::function<void(const std::string& label, Target target, const std::string& file)> sectionWrite;
+  // sectionDone: a section of update() was written and verified, or skipped.
+  // `now` is what the unit reports after it (the latest B.2 result).
+  std::function<void(const SectionResult& section, const Reads& now)> sectionDone;
+  // downloadProgress: a data block of B.5 was acknowledged (1 .. blocks).
+  std::function<void(uint32_t block, uint32_t blocks)> downloadProgress;
+
+  // Guard flag of the app, as --accept-one-way-write is for `symfw flash`:
+  // when false, update() refuses to write a module FPGA (the module's
+  // present image cannot be read out or put back). symfw leaves it true.
+  bool moduleWritesAccepted = true;
 };
 
 class Engine {

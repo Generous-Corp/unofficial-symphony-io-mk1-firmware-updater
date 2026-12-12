@@ -127,8 +127,9 @@ public final class UpdaterModel {
         switch kind {
         case .launch, .apogeeSoftware:
             if first { beginPreflight() } else { exit() }
-        case .ownSoftware:
-            if first { stopOwnSoftware() } else { exit() }
+        case .ownSoftware(let maestroApp, _, _):
+            // Maestro is quit by the user, then checked again; the helper is stopped by the app.
+            if first { if maestroApp { beginPreflight() } else { stopOwnSoftware() } } else { exit() }
         case .notFound:
             if first { beginDetection() } else { exit() }
         case .force:
@@ -332,7 +333,9 @@ public final class UpdaterModel {
         publish()
         generation += 1
         let token = generation
-        backend.startUpdate(unit: unit, force: force) { [weak self] event in
+        // The window has said that a module write is one-way before the user confirmed (SPEC E.4).
+        let acceptOneWay = report?.notes.contains(.moduleWriteIsOneWay) ?? false
+        backend.startUpdate(unit: unit, force: force, acceptOneWayModuleWrites: acceptOneWay) { [weak self] event in
             guard let self, token == self.generation else { return }
             self.handle(event)
         }
@@ -354,6 +357,8 @@ public final class UpdaterModel {
             fraction = min(max(value, 0), 1)
         case .sectionVerified(_, let newReport):
             adopt(newReport)
+        case .instruction(let text):
+            statusKey = .instruction(text)
         case .allSectionsDone:
             phase = .finalCheck
             statusKey = .complete

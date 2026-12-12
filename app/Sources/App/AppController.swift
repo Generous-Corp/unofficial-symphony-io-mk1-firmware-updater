@@ -89,6 +89,8 @@ struct Options {
 #if DEMO
         // No style choice outside demo mode.
         if options.demo == nil { options.style = .modern }
+        // The self-check drives the window on its own; never against a real unit.
+        if options.selfCheck && options.demo == nil { return .failure(OptionsError(message: "--self-check needs --demo")) }
 #endif
         return .success(options)
     }
@@ -291,11 +293,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let scenario = options.demo {
             backend = DemoBackend(scenario: scenario, speed: options.speed, scheduler: scheduler)
         } else {
-            backend = nil
+            backend = AppController.makeEngineBackend()
         }
 #else
-        // No engine yet: the window says so and does nothing else.
-        backend = nil
+        backend = AppController.makeEngineBackend()
 #endif
         model = UpdaterModel(backend: backend, style: options.style, scheduler: scheduler, pace: 1 / options.speed)
         model.onChange = { [weak self] in self?.modelChanged() }
@@ -306,6 +307,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
         }
         model.start()
+    }
+
+    /// The engine on the real USB transport, with the images in Resources/Firmware and the log in
+    /// ~/Library/Logs/SymphonyFirmwareUpdater. nil when this build cannot reach a unit.
+    static func makeEngineBackend() -> EngineBackend? {
+        guard symfw_real_transport_linked() != 0, let resources = Bundle.main.resourceURL else { return nil }
+        let images = resources.appendingPathComponent("Firmware", isDirectory: true).path
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SymphonyFirmwareUpdater", isDirectory: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let logPath = logs.appendingPathComponent("updater-\(formatter.string(from: Date()))-\(getpid()).log").path
+        return EngineBackend(executor: DispatchEngineExecutor(), ownSoftware: MaestroSoftware(), keepAwake: PowerAssertionKeepAwake()) { callbacks in
+            do {
+                try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+            } catch {
+                return .failure(EngineSessionError("The log folder \(logs.path) cannot be created."))
+            }
+            var error: UnsafeMutablePointer<CChar>?
+            guard let session = symfw_session_new_real(images, logPath, callbacks, &error) else {
+                let text = error.map { String(cString: $0) } ?? "the engine could not be started"
+                symfw_string_free(error)
+                return .failure(EngineSessionError("The engine could not be started: \(text)."))
+            }
+            return .success(session)
+        }
     }
 
     private func modelChanged() {
@@ -367,7 +394,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About \(name)", action: #selector(showAbout), keyEquivalent: "").target = self
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        appMenu.addItem(withTitle: "About \(name)" + (version.map { " \($0)" } ?? ""), action: #selector(showAbout), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide \(name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -436,8 +464,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: Wording.windowTitle,
+            .applicationVersion: version,
+            .version: "build \(build), engine \(EngineBackend.engineVersion)",
             .credits: NSAttributedString(
                 string: "An unofficial updater for the Symphony I/O (first generation).",
                 attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]),

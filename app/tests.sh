@@ -1,16 +1,45 @@
 #!/bin/zsh
 # 1. Compiles the core with the tests and runs them (state machine against DemoBackend, the
 #    appearance setting). No window, no USB.
-# 2. Builds both configurations of the app and checks that the release one contains no demo,
-#    snapshot or self-check code and takes no options.
+# 2. EngineBackend end to end: the model, the backend and the engine (../engine) against the
+#    engine's SIMULATED unit (../sim). The test binary links engine/real_transport_absent.cpp
+#    and is checked to link no IOKit, so it cannot reach a USB device. The administrator step
+#    and the power assertion are recorders. No window.
+# 3. Builds both configurations of the app and checks that the release one contains no demo,
+#    snapshot, self-check or simulator code, takes no options, and is arm64 only.
 # Exits non-zero on any failure.
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./config.sh
 WORK_DIR="build/work"
+TARGET="arm64-apple-macosx14.0"
 mkdir -p "$WORK_DIR/module-cache"
-swiftc -Onone -module-cache-path "$WORK_DIR/module-cache" -target arm64-apple-macosx14.0 -swift-version 5 \
+swiftc -Onone -module-cache-path "$WORK_DIR/module-cache" -target "$TARGET" -swift-version 5 \
   -D DEMO -module-name UpdaterTests Sources/Core/*.swift Tests/main.swift -o "$WORK_DIR/updater-tests"
 "$WORK_DIR/updater-tests"
+
+echo "engine backend (simulated unit):"
+Tools/build-engine.sh sim "$PWD/$WORK_DIR/engine-tests"
+clang++ -std=c++17 -O2 -target "$TARGET" -I../engine -I../sim Tools/verify-images.cpp ../engine/images.cpp ../sim/sha256.cpp \
+  -o "$WORK_DIR/verify-images"
+TEST_FIRMWARE="$WORK_DIR/test-firmware"
+mkdir -p "$TEST_FIRMWARE"
+"$WORK_DIR/verify-images" --list | while IFS= read -r name; do
+  if [[ "$name" == UpdateVersionsList.plist ]]; then cp "$FIRMWARE_VERSIONS_LIST" "$TEST_FIRMWARE/$name"
+  else cp "$FIRMWARE_IMAGES_DIR/$name" "$TEST_FIRMWARE/$name"; fi
+done
+"$WORK_DIR/verify-images" "$TEST_FIRMWARE"
+swiftc -Onone -module-cache-path "$WORK_DIR/module-cache" -target "$TARGET" -swift-version 5 \
+  -module-name EngineTests -import-objc-header ../engine/app_facade.h -Xcc -DSYMFW_FACADE_SIM \
+  Sources/Core/*.swift Sources/Engine/*.swift Tests/Engine/main.swift \
+  "$WORK_DIR/engine-tests/libsymfw-sim.a" -lc++ -o "$WORK_DIR/updater-engine-tests"
+ENGINE_TESTS="$WORK_DIR/updater-engine-tests"
+# As the Makefile's engine-link-check: the binary that runs must not be able to reach a unit.
+if otool -L "$ENGINE_TESTS" | grep -q 'IOKit.framework'; then echo "FAIL: $ENGINE_TESTS links IOKit"; exit 1; fi
+if nm -u "$ENGINE_TESTS" | grep -E '^_IO[A-Z]'; then echo "FAIL: $ENGINE_TESTS imports the IOKit symbols above"; exit 1; fi
+echo "  ok: the engine test binary links no IOKit and imports no IOKit symbol"
+for file in "$WORK_DIR"/engine-test-logs/*.log(N); do rm -f "$file"; done
+"$ENGINE_TESTS" "$PWD/$TEST_FIRMWARE" "$PWD/$WORK_DIR/engine-test-logs"
 
 failed=0
 ok() { echo "  ok: $1" }
@@ -32,6 +61,30 @@ for marker in "${MARKERS[@]}"; do
   if (( demo_hits > 0 && release_hits == 0 )); then ok "release binary has no \"$marker\" (demo binary: $demo_hits)"
   else bad "\"$marker\": demo binary $demo_hits, release binary $release_hits (want >0 and 0)"; fi
 done
+
+# Simulator code: the engine test binary is the control.
+for marker in symfw_session_new_sim SimTransport parseSimConfig MockOwnSoftware; do
+  test_hits=$( { nm "$ENGINE_TESTS" 2>/dev/null; strings -a "$ENGINE_TESTS"; } | grep -c -F -e "$marker" || true)
+  release_hits=$( { nm "$RELEASE_BIN" 2>/dev/null; strings -a "$RELEASE_BIN"; } | grep -c -F -e "$marker" || true)
+  if (( test_hits > 0 && release_hits == 0 )); then ok "release binary has no \"$marker\" (engine test binary: $test_hits)"
+  else bad "\"$marker\": engine test binary $test_hits, release binary $release_hits (want >0 and 0)"; fi
+done
+release_iokit=$(otool -L "$RELEASE_BIN" | grep -c 'IOKit.framework' || true)
+(( release_iokit > 0 )) && ok "release binary links the real transport (IOKit)" || bad "release binary does not link IOKit"
+RELEASE_APP="build/release/Symphony IO Firmware Updater.app"
+non_arm64=0
+while IFS= read -r -d '' file; do
+  if file -b "$file" | grep -q 'Mach-O'; then
+    archs=$(lipo -archs "$file")
+    echo "    lipo -archs ${file#build/release/}: $archs"
+    [[ "$archs" == arm64 ]] || non_arm64=1
+  fi
+done < <(find "$RELEASE_APP" -type f -print0)
+(( non_arm64 == 0 )) && ok "every Mach-O in the release bundle is arm64 only" || bad "a Mach-O in the release bundle is not arm64 only"
+firmware_count=$(ls "$RELEASE_APP/Contents/Resources/Firmware" | wc -l | tr -d ' ')
+"$WORK_DIR/verify-images" "$RELEASE_APP/Contents/Resources/Firmware" >/dev/null && (( firmware_count == 20 )) \
+  && ok "release bundle carries the 19 images and the version list, all verified ($firmware_count files)" \
+  || bad "release bundle firmware: $firmware_count files or a failed check"
 
 code=0; "$RELEASE_BIN" --demo >/dev/null 2>&1 || code=$?
 (( code == 2 )) && ok "release binary refuses --demo (exit 2)" || bad "release binary --demo exit $code, want 2"
