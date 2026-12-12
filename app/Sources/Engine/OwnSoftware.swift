@@ -54,6 +54,8 @@ public enum MaestroHelper {
     public static let label = "com.danielraffel.Maestro.volumeproxy"
     public static let plist = "/Library/LaunchDaemons/com.danielraffel.Maestro.volumeproxy.plist"
     public static let process = "MaestroVolumeProxy"
+    /// Process names of the Maestro app (its executable is MaestroApp, /Applications/Maestro.app).
+    public static let appProcesses: Set<String> = ["MaestroApp", "Maestro"]
 
     /// The root script. Only constant paths, the app's pid and the trigger file (checked to
     /// contain no character that the shell or AppleScript would interpret).

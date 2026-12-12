@@ -195,7 +195,13 @@ public enum UpdateEvent: Equatable, Sendable {
 /// A version or type read failed; the unit has to be restarted before anything else.
 public struct ReadFailure: Error, Equatable, Sendable {
     public let detail: String
-    public init(detail: String) { self.detail = detail }
+    /// Set when the unit was not read because of a refusal (connected through a hub, other
+    /// software, ...): the three sentences are shown instead of asking for a restart.
+    public let refusal: UpdateFailure?
+    public init(detail: String, refusal: UpdateFailure? = nil) {
+        self.detail = detail
+        self.refusal = refusal
+    }
 }
 
 // MARK: Other software
@@ -209,6 +215,8 @@ public enum PreflightResult: Equatable, Sendable {
     /// This project's Maestro app and/or its USB helper are running. The user is asked to quit
     /// Maestro; the app stops the helper (one administrator prompt) and starts it again at exit.
     case ownSoftwareRunning(maestroApp: Bool, helper: Bool)
+    /// The check itself could not be made (the engine could not be started).
+    case cannotContinue(UpdateFailure)
 }
 
 public enum QuitPermission: Equatable, Sendable {

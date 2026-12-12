@@ -45,15 +45,18 @@ public final class MaestroSoftware: OwnSoftwareControl {
         return task.terminationStatus == 0
     }
 
+    /// By executable path: proc_name() is refused for root processes (the helper runs as root),
+    /// proc_pidpath() is not.
     static func processRunning(_ name: String) -> Bool {
         let bytes = proc_listallpids(nil, 0)
         guard bytes > 0 else { return false }
         var pids = [pid_t](repeating: 0, count: Int(bytes) / MemoryLayout<pid_t>.size + 64)
         let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
         guard count > 0 else { return false }
-        var buffer = [CChar](repeating: 0, count: 1024)
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         for pid in pids.prefix(Int(count)) where pid > 0 {
-            if proc_name(pid, &buffer, UInt32(buffer.count)) > 0, String(cString: buffer) == name { return true }
+            if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0,
+               (String(cString: buffer) as NSString).lastPathComponent == name { return true }
         }
         return false
     }

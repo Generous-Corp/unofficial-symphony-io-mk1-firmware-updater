@@ -35,6 +35,8 @@ public enum AlertKind: Equatable, Sendable {
     case failed(UpdateFailure)
     case exit
     case quitRefused
+    /// The updater refused to go on (the engine's three sentences): hub, other software, ...
+    case cannotContinue(UpdateFailure)
 }
 
 public struct AlertView: Equatable, Sendable {
@@ -292,6 +294,10 @@ public struct Wording: Sendable {
                 message = "If Maestro does not see the unit, quit Maestro and open it again."
             }
             buttons = ["OK"]
+        case .cannotContinue(let failure):
+            title = classic ? "Symphony I/O Firmware Updater" : "The updater cannot continue"
+            message = failure.message
+            buttons = ["Check Again", "Quit"]
         case .quitRefused:
             title = "The firmware is being written"
             message = "Quitting now could leave the Symphony I/O unable to start. Wait until this step has finished."

@@ -99,6 +99,10 @@ public final class EngineBackend: UpdaterBackend {
     private let lock = NSLock()
     private var writeWindowOpen = false
     private var flowRunning = false
+    /// From the moment Update is pressed until its result is delivered: Quit is refused for the
+    /// whole update, not only inside a write, so that a quit can never land between the engine's
+    /// last check and block 0, and the unit is never left in update mode without a message.
+    private var updateRunning = false
     private var pendingLog: [String] = []
     private var logFlushScheduled = false
 
@@ -190,7 +194,7 @@ public final class EngineBackend: UpdaterBackend {
         let decision = EngineDecision(canReport: false, safe: false, safeReason: "", xmos: "no", xmosReason: "", xmosImage: nil,
                                       mainImage: nil, main: "no", mainReason: "", module: [])
         return EngineResult(flow: flow, ok: false, summary: "",
-                            log: "", stop: EngineStop(where: "Refusal", what: what, condition: "Nothing was sent to the unit.",
+                            log: "", stop: EngineStop(where: "refusal", what: what, condition: "Nothing was sent to the unit.",
                                                       next: "Quit the updater and open it again."),
                             devices: [], holders: [], findings: [], before: reads, after: reads, decision: decision,
                             haveAfterDecision: false, afterDecision: decision, sections: [], fullyVerified: false)
@@ -224,6 +228,10 @@ public final class EngineBackend: UpdaterBackend {
 
     public func preflight(_ completion: @escaping (PreflightResult) -> Void) {
         run("observe", { symfw_observe($0) }) { [self] result in
+            guard result.ok else {
+                completion(.cannotContinue(EngineBackend.failure(result)))
+                return
+            }
             let own = ownSoftware.state()
             completion(EngineBackend.classify(holders: result.holders, own: own))
         }
@@ -236,7 +244,7 @@ public final class EngineBackend: UpdaterBackend {
         for holder in holders {
             if let name = EngineReport.maestroProcessName(holder) {
                 if name == MaestroHelper.process { continue }
-                if name == "Maestro" && own.maestroApp && own.otherMaestroApps.isEmpty { continue }
+                if MaestroHelper.appProcesses.contains(name) && own.maestroApp && own.otherMaestroApps.isEmpty { continue }
             }
             others.append(EngineReport.describe(holder))
         }
@@ -288,8 +296,9 @@ public final class EngineBackend: UpdaterBackend {
         let busy = flowRunning
         lock.unlock()
         if busy {
-            // A flow is still talking to the unit (Quit outside a write). The root watcher starts
-            // the helper when this process has ended, so the two never talk to the unit at once.
+            // A flow is still talking to the unit (Quit while the versions are being read; an
+            // update refuses Quit). The root watcher starts the helper when this process has
+            // ended, so the helper and the engine never talk to the unit at once.
             appendLog("N app: a flow is still running; the Maestro USB helper is started when the updater has quit")
             completion()
             return
@@ -325,7 +334,11 @@ public final class EngineBackend: UpdaterBackend {
         let location = EngineReport.location(of: unit)
         run("plan", { symfw_plan($0, location, 0) }) { [self] result in
             guard result.ok else {
-                completion(.failure(ReadFailure(detail: result.stop.text)))
+                // A refusal (hub, speed, other software, an unknown update-mode device) or a unit
+                // that is gone is shown with the engine's three sentences; anything else that
+                // stopped the reads asks for a restart of the unit, as the original does.
+                let refused = ["refusal", "discovery", "update-device-unknown"].contains(result.stop.where)
+                completion(.failure(ReadFailure(detail: result.stop.text, refusal: refused ? EngineBackend.failure(result) : nil)))
                 return
             }
             var ref = unit
@@ -341,7 +354,7 @@ public final class EngineBackend: UpdaterBackend {
     public var quitPermission: QuitPermission {
         lock.lock()
         defer { lock.unlock() }
-        return writeWindowOpen ? .refusedWriteInProgress : .allowed
+        return writeWindowOpen || updateRunning ? .refusedWriteInProgress : .allowed
     }
 
     public func cancelUpdate() {
@@ -350,6 +363,7 @@ public final class EngineBackend: UpdaterBackend {
     }
 
     public func startUpdate(unit: UnitRef, force: Bool, acceptOneWayModuleWrites: Bool, events: @escaping (UpdateEvent) -> Void) {
+        lock.lock(); updateRunning = true; lock.unlock()
         runToken += 1
         let token = runToken
         let location = EngineReport.location(of: unit)
@@ -406,17 +420,22 @@ public final class EngineBackend: UpdaterBackend {
         let flags = symfw_update_flags(confirm_update: 1, accept_one_way_write: acceptOneWayModuleWrites ? 1 : 0)
         run(force ? "force-update" : "update", onEvent: onEvent, onProgress: onProgress,
             { symfw_update($0, location, force ? 1 : 0, flags) }) { [weak self] result in
-            guard let self, token == self.runToken else { return }
+            guard let self else { return }
+            self.lock.lock(); self.updateRunning = false; self.lock.unlock()
+            guard token == self.runToken else { return }
             if result.ok {
                 let final = result.after.have ? EngineReport.make(unit: unit, reads: result.after, decision: result.afterDecision)
                     : lastReport ?? EngineReport.make(unit: unit, reads: result.after, decision: result.afterDecision)
                 self.report[unit.id] = final
                 events(.finished(.success(final)))
             } else {
-                events(.finished(.failure(UpdateFailure(section: current, whatFailed: result.stop.what,
-                                                        unitCondition: result.stop.condition, nextStep: result.stop.next))))
+                events(.finished(.failure(EngineBackend.failure(result, section: current))))
             }
         }
+    }
+
+    static func failure(_ result: EngineResult, section: UpdateSection? = nil) -> UpdateFailure {
+        UpdateFailure(section: section, whatFailed: result.stop.what, unitCondition: result.stop.condition, nextStep: result.stop.next)
     }
 
     /// The section named by a status line of SPEC A.5.

@@ -134,6 +134,8 @@ public final class UpdaterModel {
             if first { beginDetection() } else { exit() }
         case .force:
             if first { startUpdate(force: true) } else { publish() }
+        case .cannotContinue:
+            if first { beginPreflight() } else { exit() }
         case .restart:
             if first {
                 phase = .detecting
@@ -221,6 +223,10 @@ public final class UpdaterModel {
             case .ownSoftwareRunning(let maestroApp, let helper):
                 self.alertKind = .ownSoftware(maestroApp: maestroApp, helper: helper, simulated: backend.isSimulation)
                 self.publish()
+            case .cannotContinue(let failure):
+                self.statusKey = .none
+                self.alertKind = .cannotContinue(failure)
+                self.publish()
             }
         }
     }
@@ -305,10 +311,10 @@ public final class UpdaterModel {
                 self.updateNeeded = needed
                 self.phase = needed ? .updateAvailable : .upToDate
                 self.statusKey = needed ? .pressUpdate : .upToDate
-            case .failure:
+            case .failure(let failure):
                 self.phase = .restart
                 self.statusKey = .none
-                self.alertKind = .restart
+                self.alertKind = failure.refusal.map { .cannotContinue($0) } ?? .restart
             }
             self.publish()
         }

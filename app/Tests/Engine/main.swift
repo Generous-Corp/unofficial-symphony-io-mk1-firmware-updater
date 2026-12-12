@@ -252,9 +252,10 @@ test("Update writes module 2 end to end; quit is refused during the write; the M
     rig.runToAlert()
     equal(permissionDuringWrite, .refusedWriteInProgress)
     check(refusedDuringWrite, "the quit-refused alert was shown during the write")
-    equal(permissionAfterWrite, .allowed)
+    equal(permissionAfterWrite, .refusedWriteInProgress, "still refused after the write: the update is not over")
     equal(rig.terminations, 0)
     if case .success? = rig.view.alert?.kind {} else { check(false, "success expected, got \(String(describing: rig.view.alert))") }
+    equal(rig.backend.quitPermission, .allowed, "allowed once the result is shown")
     equal(rig.rows(), [["1.6.48", "1.6.48"], ["73", "73"], ["33", "33"], ["F", "F"]], "versions read back after the write")
     check(rig.statuses.contains("Updating Module 2 (AD16)\u{2026}"), "status named the module: \(rig.statuses)")
     // The simulated unit: slot 2 erased and programmed and now at F; nothing else written.
@@ -350,8 +351,16 @@ test("a failed module write still starts the helper again") {
     check(failure.whatFailed.contains("Block 100"), failure.whatFailed)
     check(!failure.unitCondition.isEmpty && !failure.nextStep.isEmpty, "three sentences")
     equal(rig.backend.quitPermission, .allowed, "the write window closed with the stop")
+    // The recovery step names the values recorded before the write (SPEC E.4).
+    check(failure.nextStep.contains("board type 4") && failure.nextStep.contains("optionfpga_ad16.bin"), failure.nextStep)
+    // Try Again: the unit is still in update mode (the simulated unit was not switched off and on).
+    rig.model.answerAlert(0)
+    rig.clock.run(until: { rig.settled })
+    equal(rig.view.unitTitles, ["Symphony I/O 1 (update mode)"])
+    equal(rig.decisions(), [.needsUpdate, .decidedLater, .decidedLater, .decidedLater])
     check(rig.fileLog().contains("E t="), "the stop is in the log")
-    rig.model.answerAlert(1)
+    // Cancel: the updater quits and starts the helper again.
+    rig.model.pressLeftButton()
     rig.clock.run(until: { rig.model.terminated || rig.view.alert != nil })
     equal(rig.own.calls, ["administrator prompt: stop helper", "restart helper"], "helper started again after the failure")
 }
@@ -387,6 +396,9 @@ test("classification of what can hold the unit") {
           .apogeeSoftwareFound(["the background service com.usbApogeeDaemon", "the menu-bar item com.ApogeePopup", "the running program SymphonyDaemon"]))
     let helper = EngineHolder(what: "running process MaestroVolumeProxy (Maestro: quit it first)", detail: "process list")
     let app = EngineHolder(what: "running process Maestro (Maestro: quit it first)", detail: "process list")
+    let ownApp = EngineHolder(what: "running process MaestroApp (Maestro: quit it first)", detail: "process list")
+    equal(EngineBackend.classify(holders: [ownApp], own: OwnSoftwareState(maestroApp: true)),
+          .ownSoftwareRunning(maestroApp: true, helper: false), "the owner's Maestro (executable MaestroApp)")
     equal(EngineBackend.classify(holders: [helper], own: OwnSoftwareState(helperLoaded: true, helperRunning: true)),
           .ownSoftwareRunning(maestroApp: false, helper: true))
     equal(EngineBackend.classify(holders: [helper, app], own: OwnSoftwareState(maestroApp: true, helperRunning: true)),
@@ -415,7 +427,7 @@ test("the helper script: constant paths, one bootout and one bootstrap, bounded 
 
 // MARK: Threads
 
-test("on the background queue: update delivered on the main thread; quit outside a write leaves the helper to the watcher") {
+test("on the background queue: events on the main thread; Quit refused for the whole update; helper restarted after it") {
     let rig = EngineRig(ownerUnit, own: OwnSoftwareState(helperLoaded: true, helperRunning: true), executor: DispatchEngineExecutor())
     rig.model.start()
     rig.model.answerAlert(0)
@@ -426,17 +438,46 @@ test("on the background queue: update delivered on the main thread; quit outside
     var mainThreadOnly = true
     rig.model.onChange = { if !Thread.isMainThread { mainThreadOnly = false } }
     rig.model.pressRightButton()
-    // Quit while the engine is entering update mode (no image is being written yet).
+    equal(rig.backend.quitPermission, .refusedWriteInProgress, "refused from the moment Update is pressed")
+    // Quit while the engine is entering update mode: no image is being written yet, but the
+    // unit is between modes, so Quit is refused too.
     check(pump(until: { rig.logLines.contains { $0.contains("enter update mode sent") } }, seconds: 120), "the update started")
-    equal(rig.backend.quitPermission, .allowed)
     rig.model.requestQuit()
-    check(pump(until: { rig.model.terminated }, seconds: 30), "the app quits")
-    equal(rig.own.restarts, 0, "the helper is not started while the engine still talks to the unit")
-    check(pump(until: { rig.logLines.contains { $0.contains("started when the updater has quit") } }, seconds: 5), "said why")
+    if case .quitRefused? = rig.view.alert?.kind {} else { check(false, "quit refused expected, got \(String(describing: rig.view.alert))") }
+    check(!rig.model.terminated)
+    rig.model.answerAlert(0)
+    check(pump(until: { if case .success? = rig.view.alert?.kind { return true }; return false }, seconds: 300), "the update finished")
+    equal(rig.backend.quitPermission, .allowed, "allowed again once the result is shown")
+    equal(rig.own.restarts, 0, "the helper stays stopped until the updater quits")
+    rig.model.answerAlert(1)
+    check(pump(until: { rig.model.terminated || rig.view.alert != nil }, seconds: 30), "quit")
+    equal(rig.own.calls, ["administrator prompt: stop helper", "restart helper"])
     check(mainThreadOnly, "the window was only changed on the main thread")
-    // Let the abandoned flow finish before the next test (here it runs to its end; in the app the
-    // process ends and the root watcher starts the helper).
-    _ = pump(until: { rig.fileLog().contains("flow end: update") }, seconds: 300)
+}
+
+test("a refusal while reading shows the engine's sentences, not 'restart the unit'") {
+    let rig = EngineRig(ownerUnit + "hub = yes\n").toUnit()
+    guard case .cannotContinue(let failure)? = rig.view.alert?.kind else {
+        check(false, "cannot-continue expected, got \(String(describing: rig.view.alert))")
+        return
+    }
+    equal(failure.whatFailed, "The unit is connected through a hub.")
+    check(failure.nextStep.contains("directly"), failure.nextStep)
+    equal(rig.view.alert?.buttons, ["Check Again", "Quit"])
+}
+
+test("an engine that cannot start is reported at the first check") {
+    let own = MockOwnSoftware()
+    let backend = EngineBackend(executor: InlineEngineExecutor(), ownSoftware: own, keepAwake: RecordingKeepAwake()) { _ in
+        .failure(EngineSessionError("The log folder /nowhere cannot be created."))
+    }
+    var got: PreflightResult?
+    backend.preflight { got = $0 }
+    guard case .cannotContinue(let failure)? = got else {
+        check(false, "cannot-continue expected, got \(String(describing: got))")
+        return
+    }
+    check(failure.whatFailed.contains("/nowhere"), failure.whatFailed)
 }
 
 print("\(testsRun) tests, \(checks) checks, \(failures) failed")

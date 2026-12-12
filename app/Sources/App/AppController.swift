@@ -381,6 +381,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Checked again here: nothing may end the process while an image is being written.
+        if backend?.quitPermission == .refusedWriteInProgress {
+            model.requestQuit()
+            return .terminateCancel
+        }
         if allowTerminate || model.terminated { return .terminateNow }
         model.requestQuit()
         return .terminateCancel
