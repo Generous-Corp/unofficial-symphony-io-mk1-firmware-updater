@@ -16,7 +16,7 @@ struct Options {
     var selfCheckLeave: AppearanceChoice = .automatic
 
     static let usage = """
-    Symphony I/O Firmware Updater (demo build)
+    Symphony I/O MK1 Firmware Updater (demo build)
 
       --demo [scenario]        scripted simulation, no USB (default scenario secondary-only)
                                scenarios: \(DemoScenario.allCases.map(\.rawValue).joined(separator: ", "))
@@ -33,7 +33,7 @@ struct Options {
     """
 #else
     static let usage = """
-    Symphony I/O Firmware Updater
+    Symphony I/O MK1 Firmware Updater
 
     This build takes no options.
 

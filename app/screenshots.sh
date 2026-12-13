@@ -10,4 +10,4 @@ OUT="build/screenshots"
 for dir in "$OUT"/modern/light "$OUT"/modern/dark "$OUT"/icons; do
   for file in "$dir"/*.png; do rm -f "$file"; done
 done
-"build/Symphony IO Firmware Updater.app/Contents/MacOS/SymphonyFirmwareUpdater" --snapshot "$OUT"
+"build/Symphony IO MK1 Firmware Updater.app/Contents/MacOS/SymphonyFirmwareUpdater" --snapshot "$OUT"

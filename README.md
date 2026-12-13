@@ -1,4 +1,4 @@
-# Symphony I/O Firmware Updater (unofficial)
+# Unofficial Symphony I/O MK1 Firmware Updater
 
 A native macOS firmware updater for the Apogee Symphony I/O (mk1). It installs the last firmware Apogee released for this unit (the set shipped with the Symphony I/O 5.4c installer) and runs on Apple silicon without Rosetta.
 
@@ -17,6 +17,10 @@ We used it to update one of our own modules and it worked well. Your unit may no
 - **The unit cannot report a failed write.** The updater learns the result when the unit restarts and reports its versions. A write that is interrupted (power, cable, sleep) can leave a module or the unit unusable.
 - Firmware updates can damage hardware that cannot be repaired or replaced. If your unit works and you have no specific reason to update, do not update.
 - The authors accept no liability for any damage or loss. See TERMS.md.
+
+## Related
+
+This is a companion to [Unofficial Symphony Maestro](https://github.com/danielraffel/unofficial-symphony-maestro-mk1), independent software for using the Symphony I/O MK1 on current Macs. Maestro itself does not update firmware.
 
 ## Why it exists
 
@@ -37,10 +41,10 @@ One known reason to update: an AD16 module on version 6 produces noise on its in
 - `sim/`, `ref/`, `tests/` — a simulated unit, Apogee's own updater code built against it for comparison, and the test suites (`make test`). `ref/` needs a copy of Apogee's source, which is not included.
 - `reports/`, `DISCREPANCIES.md` — how this tool differs from Apogee's updater and why.
 
-The firmware images are Apogee's and are not in the source tree. Release builds bundle them unchanged and check each by SHA-256 before use.
+`firmware/` holds Apogee's compiled firmware images, the versions originally included with the Symphony I/O Release 5.4c installer, unchanged. The updater checks each by SHA-256 before use. They are Apogee's property and are not covered by this project's licence.
 
 ## Terms and licence
 
 You must agree to [TERMS.md](TERMS.md) before the app will talk to a unit. In short: tested on one unit only, the firmware and trademarks are Apogee's, use Apogee's own 5.4c updater if you can, and you use this entirely at your own risk with no warranty and no liability on the authors.
 
-This project's own source code is under the MIT License ([LICENSE](LICENSE)). That licence does not cover Apogee's firmware files.
+This project's own source code is under the MIT License ([LICENSE](LICENSE)). That licence does not cover Apogee's firmware files in `firmware/`.

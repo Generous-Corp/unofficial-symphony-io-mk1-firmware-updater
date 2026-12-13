@@ -1,4 +1,4 @@
-# Symphony I/O Firmware Updater — Terms of Use
+# Unofficial Symphony I/O MK1 Firmware Updater — Terms of Use
 
 Effective date: December 12, 2026
 
@@ -6,7 +6,7 @@ Please read all of this. You must agree to it before the updater will talk to yo
 
 ## What this is
 
-Symphony I/O Firmware Updater is an independent, unofficial tool for installing Apogee's last released firmware on an Apogee Symphony I/O (Mk I) from a current Mac. It is offered free of charge, as a courtesy to owners who need to update a unit and no longer have a Mac that can run Apogee's own updater.
+Symphony I/O MK1 Firmware Updater is an independent, unofficial tool for installing Apogee's last released firmware on an Apogee Symphony I/O (Mk I) from a current Mac. It is offered free of charge, as a courtesy to owners who need to update a unit and no longer have a Mac that can run Apogee's own updater.
 
 It is not made, endorsed or supported by Apogee Electronics. Do not contact Apogee for help with it.
 

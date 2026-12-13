@@ -53,8 +53,8 @@ bad() { echo "  FAIL: $1"; failed=1 }
 echo "configurations:"
 ./build.sh >/dev/null && ok "demo configuration builds" || bad "demo configuration builds"
 ./build.sh release >/dev/null && ok "release configuration builds" || bad "release configuration builds"
-DEMO_BIN="build/Symphony IO Firmware Updater.app/Contents/MacOS/SymphonyFirmwareUpdater"
-RELEASE_BIN="build/release/Symphony IO Firmware Updater.app/Contents/MacOS/SymphonyFirmwareUpdater"
+DEMO_BIN="build/Symphony IO MK1 Firmware Updater.app/Contents/MacOS/SymphonyFirmwareUpdater"
+RELEASE_BIN="build/release/Symphony IO MK1 Firmware Updater.app/Contents/MacOS/SymphonyFirmwareUpdater"
 
 # Words that only the demo and verification code contains: type names in the symbol table,
 # option names and demo texts among the strings.
@@ -76,7 +76,7 @@ for marker in symfw_session_new_sim SimTransport parseSimConfig MockOwnSoftware;
 done
 release_iokit=$(otool -L "$RELEASE_BIN" | grep -c 'IOKit.framework' || true)
 (( release_iokit > 0 )) && ok "release binary links the real transport (IOKit)" || bad "release binary does not link IOKit"
-RELEASE_APP="build/release/Symphony IO Firmware Updater.app"
+RELEASE_APP="build/release/Symphony IO MK1 Firmware Updater.app"
 non_arm64=0
 while IFS= read -r -d '' file; do
   if file -b "$file" | grep -q 'Mach-O'; then
@@ -103,7 +103,7 @@ code=0; "$RELEASE_BIN" --self-check >/dev/null 2>&1 || code=$?
 (( code == 2 )) && ok "release binary refuses --self-check (exit 2)" || bad "release binary --self-check exit $code, want 2"
 code=0; "$DEMO_BIN" --demo nonsense >/dev/null 2>&1 || code=$?
 (( code == 2 )) && ok "demo binary refuses an unknown scenario (exit 2)" || bad "demo binary --demo nonsense exit $code, want 2"
-[[ ! -e "build/release/Symphony IO Firmware Updater.app/Contents/Resources/MaestroIcon.icns" || "$(source ./config.sh; echo $APP_ICON)" == maestro ]] \
+[[ ! -e "build/release/Symphony IO MK1 Firmware Updater.app/Contents/Resources/MaestroIcon.icns" || "$(source ./config.sh; echo $APP_ICON)" == maestro ]] \
   && ok "release bundle carries only the chosen icon" || bad "release bundle carries the other icon too"
 
 if (( failed )); then echo "CONFIGURATION CHECKS FAILED"; exit 1; fi

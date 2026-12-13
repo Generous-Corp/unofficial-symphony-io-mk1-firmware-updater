@@ -357,13 +357,13 @@ each("without --demo: engine not connected") { style, classic in
 
 each("L: launch alert") { style, classic in
     let rig = Rig(.secondaryOnly, style)
-    equal(rig.view.windowTitle, "Symphony I/O Firmware Updater")
+    equal(rig.view.windowTitle, "Symphony I/O MK1 Firmware Updater")
     equal(rig.view.titleBarNotice, "DEMO - no unit is being touched")
     rig.model.start()
     equal(rig.view.phase, .launch)
     let alert = rig.view.alert
     if classic {
-        equal(alert?.title, "Symphony I/O Firmware Updater")
+        equal(alert?.title, "Symphony I/O MK1 Firmware Updater")
         equal(alert?.message, "Please quit the following programs if they are open: Maestro, Logic, Audio Midi Setup.\nConnect Symphony I/O(s) to USB port(s) on your Mac and power on the Symphony I/O(s).")
         equal(alert?.buttons, ["OK", "Cancel"])
     } else {
@@ -518,7 +518,7 @@ each("V -> Continue -> D -> S1, then Quit -> X with the exit alert") { style, cl
     check(!rig.model.terminated, "waits for the exit alert")
     let alert = rig.view.alert
     if classic {
-        equal(alert?.title, "Symphony I/O Firmware Updater")
+        equal(alert?.title, "Symphony I/O MK1 Firmware Updater")
         equal(alert?.message, "Update finished. Restart the unit's software if it does not see the unit.")
     } else {
         equal(alert?.title, "Update finished")

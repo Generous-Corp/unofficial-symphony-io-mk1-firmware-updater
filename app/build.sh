@@ -2,10 +2,10 @@
 # Builds the app (arm64) with the Xcode command-line tools.
 #
 #   ./build.sh            demo-capable build (the default for now):
-#                         build/Symphony IO Firmware Updater.app
+#                         build/Symphony IO MK1 Firmware Updater.app
 #                         compiled with -D DEMO: --demo, the Demo menu, --snapshot, --self-check
 #   ./build.sh release    release configuration:
-#                         build/release/Symphony IO Firmware Updater.app
+#                         build/release/Symphony IO MK1 Firmware Updater.app
 #                         compiled without DEMO: no DemoBackend, no snapshot or self-check code,
 #                         no options
 #
@@ -26,8 +26,8 @@ CONFIGURATION="${1:-demo}"
 BUILD_DIR="build"
 WORK_DIR="$BUILD_DIR/work"
 case "$CONFIGURATION" in
-  demo)    APP_DIR="$BUILD_DIR/Symphony IO Firmware Updater.app"; FLAGS=(-D DEMO) ;;
-  release) APP_DIR="$BUILD_DIR/release/Symphony IO Firmware Updater.app"; FLAGS=() ;;
+  demo)    APP_DIR="$BUILD_DIR/Symphony IO MK1 Firmware Updater.app"; FLAGS=(-D DEMO) ;;
+  release) APP_DIR="$BUILD_DIR/release/Symphony IO MK1 Firmware Updater.app"; FLAGS=() ;;
   *) echo "usage: build.sh [demo|release]" >&2; exit 2 ;;
 esac
 EXECUTABLE="SymphonyFirmwareUpdater"
@@ -93,8 +93,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleName</key><string>Symphony I/O Firmware Updater</string>
-  <key>CFBundleDisplayName</key><string>Symphony I/O Firmware Updater</string>
+  <key>CFBundleName</key><string>Symphony I/O MK1 Firmware Updater</string>
+  <key>CFBundleDisplayName</key><string>Symphony I/O MK1 Firmware Updater</string>
   <key>CFBundleExecutable</key><string>$EXECUTABLE</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

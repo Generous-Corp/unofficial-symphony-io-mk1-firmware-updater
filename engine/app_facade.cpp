@@ -344,7 +344,7 @@ bool openSessionLog(symfw_session* s, const char* logPath, const char* transport
     return false;
   }
   s->log.header("tool", kToolVersion);
-  s->log.header("arguments", "(Symphony I/O Firmware Updater app)");
+  s->log.header("arguments", "(Symphony I/O MK1 Firmware Updater app)");
   char stamp[40];
   std::time_t now = std::time(nullptr);
   std::tm tmv;

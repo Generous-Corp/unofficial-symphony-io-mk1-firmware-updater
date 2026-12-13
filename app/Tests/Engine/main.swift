@@ -429,7 +429,7 @@ test("classification of what can hold the unit") {
 }
 
 test("the helper commands: the bundled script, quoted; unsafe paths refused; its result line") {
-    let script = "/Applications/Symphony IO Firmware Updater.app/Contents/Resources/helper-control.sh"
+    let script = "/Applications/Symphony IO MK1 Firmware Updater.app/Contents/Resources/helper-control.sh"
     equal(MaestroHelper.stopCommand(script: script, pid: 4242, trigger: "/var/folders/ab/T/SymphonyFirmwareUpdater-4242.restart-helper"),
           "/bin/sh '\(script)' stop 4242 /var/folders/ab/T/SymphonyFirmwareUpdater-4242.restart-helper")
     equal(MaestroHelper.startCommand(script: script), "/bin/sh '\(script)' start")

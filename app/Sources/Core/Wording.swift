@@ -61,7 +61,7 @@ public struct Wording: Sendable {
 
     private var classic: Bool { style == .classic }
 
-    public static let windowTitle = "Symphony I/O Firmware Updater"
+    public static let windowTitle = "Symphony I/O MK1 Firmware Updater"
 
     /// The first paragraph of `.helperNotRestarted`, from the backend.
     public static let helperNotRestartedDetail = "The updater stopped it for the update and asked for it to be started again, but it is still not running after 10 seconds."
@@ -227,7 +227,7 @@ public struct Wording: Sendable {
             buttons = ["I Agree", "Quit"]
         case .launch:
             if classic {
-                title = "Symphony I/O Firmware Updater"
+                title = "Symphony I/O MK1 Firmware Updater"
                 message = "Please quit the following programs if they are open: Maestro, Logic, Audio Midi Setup.\nConnect Symphony I/O(s) to USB port(s) on your Mac and power on the Symphony I/O(s)."
                 buttons = ["OK", "Cancel"]
             } else {
@@ -305,7 +305,7 @@ public struct Wording: Sendable {
             }
         case .exit:
             if classic {
-                title = "Symphony I/O Firmware Updater"
+                title = "Symphony I/O MK1 Firmware Updater"
                 message = "Update finished. Restart the unit's software if it does not see the unit."
             } else {
                 title = "Update finished"
@@ -313,7 +313,7 @@ public struct Wording: Sendable {
             }
             buttons = ["OK"]
         case .cannotContinue(let failure):
-            title = classic ? "Symphony I/O Firmware Updater" : "The updater cannot continue"
+            title = classic ? "Symphony I/O MK1 Firmware Updater" : "The updater cannot continue"
             message = failure.message
             buttons = ["Check Again", "Quit"]
         case .helperNotRestarted(let detail):
