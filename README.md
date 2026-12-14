@@ -26,7 +26,7 @@ This is a companion to [Unofficial Symphony Maestro](https://github.com/danielra
 
 Apogee's own updater (1.6.48) reports success on current macOS without writing anything: in update mode the unit shows no USB interface to macOS, the updater's check for one fails, and it skips the write silently. This tool sends the same update requests directly to the device, which does not need that interface.
 
-One known reason to update: an AD16 module on version 6 produces noise on its inputs at 192 kHz only. Version F fixes it.
+One known reason to update: an AD16 module on version 6 produces noise on its inputs at 192 kHz only. Version F fixes it. We updated ours with this and it worked flawlessly.
 
 ## Requirements
 
